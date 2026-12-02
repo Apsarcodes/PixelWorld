@@ -108,7 +108,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
     totalImpressions: number
     totalClicks: number
     avgCtr: string
-    cityPerformance: Array<{ city: string; ads: number; rev: string; occ: number }>
+    cityPerformance: Array<{ city: string; slug?: string; totalSpaces?: number; ads: number; rev: string; occ: number }>
   }>({
     totalUsers: 0,
     activeAdvertisers: 0,
@@ -331,16 +331,31 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
     },
   ]
 
+  const cityStatsByKey = (cityName: string, slugHint: string) =>
+    stats.cityPerformance.find(
+      (c) =>
+        c.slug?.toLowerCase() === slugHint ||
+        c.city.toLowerCase() === cityName.toLowerCase() ||
+        c.city.toLowerCase().includes(slugHint),
+    )
+
   const indianCities = [
-    { name: 'Chennai', state: 'Tamil Nadu', total: 100, occ: stats.cityPerformance.find((c) => c.city.toLowerCase() === 'chennai')?.occ || 0, price: '₹50 - ₹300' },
-    { name: 'Mumbai', state: 'Maharashtra', total: 100, occ: stats.cityPerformance.find((c) => c.city.toLowerCase() === 'mumbai')?.occ || 0, price: '₹50 - ₹300' },
-    { name: 'Bangalore', state: 'Karnataka', total: 100, occ: stats.cityPerformance.find((c) => c.city.toLowerCase() === 'bangalore')?.occ || 0, price: '₹50 - ₹300' },
-    { name: 'Delhi NCR', state: 'Delhi', total: 100, occ: stats.cityPerformance.find((c) => c.city.toLowerCase().includes('delhi'))?.occ || 0, price: '₹50 - ₹300' },
-    { name: 'Hyderabad', state: 'Telangana', total: 100, occ: stats.cityPerformance.find((c) => c.city.toLowerCase() === 'hyderabad')?.occ || 0, price: '₹50 - ₹300' },
-    { name: 'Kolkata', state: 'West Bengal', total: 100, occ: stats.cityPerformance.find((c) => c.city.toLowerCase() === 'kolkata')?.occ || 0, price: '₹50 - ₹300' },
-    { name: 'Ahmedabad', state: 'Gujarat', total: 100, occ: stats.cityPerformance.find((c) => c.city.toLowerCase() === 'ahmedabad')?.occ || 0, price: '₹50 - ₹300' },
-    { name: 'Pune', state: 'Maharashtra', total: 100, occ: stats.cityPerformance.find((c) => c.city.toLowerCase() === 'pune')?.occ || 0, price: '₹50 - ₹300' },
-  ]
+    { name: 'Chennai', slug: 'chennai', state: 'Tamil Nadu', price: '₹50 - ₹300' },
+    { name: 'Mumbai', slug: 'mumbai', state: 'Maharashtra', price: '₹50 - ₹300' },
+    { name: 'Bangalore', slug: 'bangalore', state: 'Karnataka', price: '₹50 - ₹300' },
+    { name: 'Delhi NCR', slug: 'delhi', state: 'Delhi', price: '₹50 - ₹300' },
+    { name: 'Hyderabad', slug: 'hyderabad', state: 'Telangana', price: '₹50 - ₹300' },
+    { name: 'Kolkata', slug: 'kolkata', state: 'West Bengal', price: '₹50 - ₹300' },
+    { name: 'Ahmedabad', slug: 'ahmedabad', state: 'Gujarat', price: '₹50 - ₹300' },
+    { name: 'Pune', slug: 'pune', state: 'Maharashtra', price: '₹50 - ₹300' },
+  ].map((entry) => {
+    const perf = cityStatsByKey(entry.name, entry.slug)
+    return {
+      ...entry,
+      total: perf?.totalSpaces ?? 0,
+      occ: perf?.occ ?? 0,
+    }
+  })
 
   const filteredUsers = users.filter((u) => {
     const match = (u.email + u.firstName + u.lastName + u.company).toLowerCase().includes(searchQuery.toLowerCase())

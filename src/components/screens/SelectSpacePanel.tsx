@@ -3,6 +3,7 @@ import { ArrowRight, Check, Clock, Info, ShieldCheck, Sparkles, X, Zap } from 'l
 import type { CanvasTile } from '@/types/pixelworld'
 import { PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { calculateDynamicPrice, type SizeCategory } from '@/lib/pricing'
+import { previewAuthorizationHeaders } from '@/lib/session'
 
 export interface SelectedSpaceConfig {
   size: SizeCategory
@@ -91,10 +92,16 @@ export function SelectSpacePanel({
     try {
       await fetch('/api/reservations/lock', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...previewAuthorizationHeaders(),
+        },
+        credentials: 'include',
         body: JSON.stringify({
           slotId: space.id,
           durationDays: duration,
+          city: cityName,
+          sizeCategory: selectedSize,
         }),
       }).catch(() => {})
     } finally {

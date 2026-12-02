@@ -43,11 +43,15 @@ export function DashboardScreen({
   campaigns,
   onOpenCampaign,
   user,
+  onLogout,
+  onUserUpdated,
 }: {
   onNavigate: (s: Screen) => void
   campaigns: StoredCampaign[]
   onOpenCampaign: (campaign: StoredCampaign) => void
   user?: AppUser | null
+  onLogout?: () => void
+  onUserUpdated?: (user: AppUser) => void
 }) {
   const [activePage, setActivePage] = useState('overview')
   const [campaignSearch, setCampaignSearch] = useState('')
@@ -59,6 +63,16 @@ export function DashboardScreen({
   const [company, setCompany] = useState(user?.company || '')
   const [phone, setPhone] = useState(user?.phone || '')
   const [profileSaved, setProfileSaved] = useState(false)
+  const [profileSaving, setProfileSaving] = useState(false)
+  const [profileError, setProfileError] = useState('')
+
+  useEffect(() => {
+    if (!user) return
+    setFirstName(user.firstName || '')
+    setLastName(user.lastName || '')
+    setCompany(user.company || '')
+    setPhone(user.phone || '')
+  }, [user])
 
   // Settings State
   const [notifyOrder, setNotifyOrder] = useState(true)
@@ -174,10 +188,39 @@ export function DashboardScreen({
   const totalImpressions = analyticsTotals.impressions
   const totalClicks = analyticsTotals.clicks
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
-    setProfileSaved(true)
-    setTimeout(() => setProfileSaved(false), 3000)
+    setProfileError('')
+    setProfileSaving(true)
+    try {
+      const res = await fetch('/api/app-auth/profile', {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...previewAuthorizationHeaders(),
+        },
+        body: JSON.stringify({
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          company: company.trim(),
+          phone: phone.trim(),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to save profile.')
+      }
+      if (data.user && onUserUpdated) {
+        onUserUpdated(data.user)
+      }
+      setProfileSaved(true)
+      setTimeout(() => setProfileSaved(false), 3000)
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Unable to save profile details.')
+    } finally {
+      setProfileSaving(false)
+    }
   }
 
   return (
@@ -778,6 +821,11 @@ export function DashboardScreen({
                   <CheckCircle2 size={16} /> Profile details saved successfully!
                 </div>
               )}
+              {profileError && (
+                <div className="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 text-xs font-['Outfit'] font-bold flex items-center gap-2">
+                  <AlertTriangle size={16} /> {profileError}
+                </div>
+              )}
 
               <form onSubmit={handleSaveProfile} className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
@@ -834,9 +882,10 @@ export function DashboardScreen({
                 <div className="pt-2">
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#6C5FE6] text-white text-xs font-['Outfit'] font-bold hover:bg-[#5b4fd6] transition-all cursor-pointer shadow-sm"
+                    disabled={profileSaving}
+                    className="px-4 py-2 rounded-xl bg-[#6C5FE6] text-white text-xs font-['Outfit'] font-bold hover:bg-[#5b4fd6] transition-all cursor-pointer shadow-sm disabled:opacity-60"
                   >
-                    Save Profile Changes
+                    {profileSaving ? 'Saving...' : 'Save Profile Changes'}
                   </button>
                 </div>
               </form>
@@ -906,6 +955,10 @@ export function DashboardScreen({
                   </div>
                   <button
                     onClick={() => {
+                      if (onLogout) {
+                        onLogout()
+                        return
+                      }
                       fetch('/api/app-auth/logout', { method: 'POST' }).finally(() => {
                         if (typeof window !== 'undefined') {
                           window.localStorage.clear()

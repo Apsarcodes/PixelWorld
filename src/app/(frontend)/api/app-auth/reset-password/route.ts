@@ -23,7 +23,7 @@ export async function POST(request: Request) {
       return Response.json({ error: 'Password must be at least 8 characters long.' }, { status: 400 })
     }
 
-    const tokenValid = consumeResetToken(email, resetToken)
+    const tokenValid = await consumeResetToken(email, resetToken)
     if (!tokenValid) {
       return Response.json({ error: 'Reset session expired or invalid. Please start again.' }, { status: 400 })
     }

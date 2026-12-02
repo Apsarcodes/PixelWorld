@@ -17,7 +17,7 @@ export async function POST(request: Request) {
       return Response.json({ error: 'Email and 6-digit code are required.' }, { status: 400 })
     }
 
-    const result = verifyPasswordResetOtp(email, otp)
+    const result = await verifyPasswordResetOtp(email, otp)
     if (!result.valid) {
       return Response.json({ error: result.error || 'Invalid or expired code.' }, { status: 400 })
     }

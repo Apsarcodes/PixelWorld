@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState, useRef } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, Map, MapPin, Maximize2, MessageCircle, Minus, Navigation, Phone, Play, Plus, RotateCcw, Search, Share2, ShoppingBag, X } from 'lucide-react'
 import type { Screen, CanvasTile, StoredCampaign, AppUser } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
-import { CreativeImage } from '@/components/common/CreativeImage'
 import { SelectSpacePanel, type SelectedSpaceConfig } from '@/components/screens/SelectSpacePanel'
 import { CreateAdScreen } from '@/components/screens/CreateAdScreen'
 import { CELL, CANVAS_W, CANVAS_H, FILTER_CATEGORIES, normalizeCategory } from '@/constants/canvas'
@@ -23,7 +22,7 @@ export function CanvasScreen({
   onNavigate,
   selectedCity = 'mumbai',
   onSelectCity,
-  campaigns,
+  campaigns: _campaigns,
   onCampaignSaved,
   user,
 }: {
@@ -46,12 +45,13 @@ export function CanvasScreen({
   const [showCreate, setShowCreate] = useState(false)
   const [showCityMenu, setShowCityMenu] = useState(false)
   const [activeFilter, setActiveFilter] = useState('All')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [ctaNotice, setCtaNotice] = useState<string | null>(null)
   const [tiles, setTiles] = useState<CanvasTile[]>([])
   const [isLoadingSlots, setIsLoadingSlots] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   const trackedImpressionKeyRef = useRef<string>('')
-  const persistedCampaign = campaigns[0] ?? null
 
   const activeCity = selectedCity || 'mumbai'
   const formattedCity =
@@ -81,14 +81,13 @@ export function CanvasScreen({
     [activeCity],
   )
 
-  useEffect(() => {
-    let isMounted = true
-    setIsLoadingSlots(true)
-    const targetCity = selectedCity || 'mumbai'
-    fetch(`/api/inventory/slots?city=${encodeURIComponent(targetCity)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (isMounted && data?.tiles && data.tiles.length > 0) {
+  const reloadSlots = useCallback(
+    async (cityToLoad = selectedCity || 'mumbai') => {
+      setIsLoadingSlots(true)
+      try {
+        const res = await fetch(`/api/inventory/slots?city=${encodeURIComponent(cityToLoad)}`)
+        const data = res.ok ? await res.json() : null
+        if (data?.tiles && data.tiles.length > 0) {
           const loadedTiles = data.tiles as CanvasTile[]
           setTiles(loadedTiles)
 
@@ -99,7 +98,7 @@ export function CanvasScreen({
                 .map((t) => String(t.campaignId)),
             ),
           )
-          const trackingKey = `${targetCity}:${liveCampaignIds.join(',')}`
+          const trackingKey = `${cityToLoad}:${liveCampaignIds.join(',')}`
           if (liveCampaignIds.length > 0 && trackedImpressionKeyRef.current !== trackingKey) {
             trackedImpressionKeyRef.current = trackingKey
             fetch('/api/analytics/track', {
@@ -108,21 +107,24 @@ export function CanvasScreen({
               body: JSON.stringify({
                 type: 'impression',
                 campaignIds: liveCampaignIds,
-                city: targetCity,
+                city: cityToLoad,
                 action: 'canvas_render',
               }),
             }).catch(() => {})
           }
         }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (isMounted) setIsLoadingSlots(false)
-      })
-    return () => {
-      isMounted = false
-    }
-  }, [selectedCity])
+      } catch {
+        // Ignore transient network errors during slot refresh
+      } finally {
+        setIsLoadingSlots(false)
+      }
+    },
+    [selectedCity],
+  )
+
+  useEffect(() => {
+    void reloadSlots(selectedCity || 'mumbai')
+  }, [selectedCity, reloadSlots])
 
   const adTilesByCategory = React.useMemo(() => {
     const counts: Record<string, number> = { All: 0 }
@@ -226,7 +228,15 @@ export function CanvasScreen({
           setShowCreate(false)
           setReservedSpaceConfig(null)
         }}
-        onNavigate={onNavigate}
+        onNavigate={(s) => {
+          setShowCreate(false)
+          setReservedSpaceConfig(null)
+          if (s === 'canvas') {
+            void reloadSlots(activeCity)
+            return
+          }
+          onNavigate(s)
+        }}
         onCampaignSaved={onCampaignSaved}
         initialDimensions={
           reservedSpaceConfig
@@ -334,6 +344,8 @@ export function CanvasScreen({
               className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
             />
             <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search ads or businesses..."
               className="bg-[#EDF0F8] border border-black/8 rounded-lg pl-9 pr-4 py-2 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/40 w-48 xl:w-60"
             />
@@ -471,8 +483,15 @@ export function CanvasScreen({
         >
           {tiles.map((tile) => {
             const tileNorm = normalizeCategory(tile.category)
-            const isFiltered = activeFilter !== 'All'
-            const matchesFilter = tile.type === 'available' || tileNorm === activeFilter
+            const trimmedQuery = searchQuery.trim().toLowerCase()
+            const isFiltered = activeFilter !== 'All' || trimmedQuery.length > 0
+            const matchesCategory = activeFilter === 'All' || tileNorm === activeFilter
+            const matchesSearch =
+              trimmedQuery.length === 0 ||
+              [tile.brand, tile.adTitle, tile.tagline, tile.category, tile.location]
+                .filter(Boolean)
+                .some((val) => String(val).toLowerCase().includes(trimmedQuery))
+            const matchesFilter = tile.type === 'available' ? trimmedQuery.length === 0 : matchesCategory && matchesSearch
             const dimmed = isFiltered && !matchesFilter
             return (
               <div
@@ -570,28 +589,6 @@ export function CanvasScreen({
               </div>
             )
           })}
-          {persistedCampaign?.creative.url && (
-            <button
-              className="absolute tile-btn overflow-hidden rounded-lg shadow-xl ring-2 ring-[#6C5FE6] bg-white"
-              style={{
-                left: 1360,
-                top: 1680,
-                width: Math.max(160, Math.min(400, persistedCampaign.width)),
-                height: Math.max(160, Math.min(400, persistedCampaign.height)),
-                zIndex: 5,
-              }}
-              onClick={(event) => {
-                event.stopPropagation()
-                onNavigate('dashboard')
-              }}
-              aria-label={`Open ${persistedCampaign.name}`}
-            >
-              <CreativeImage campaign={persistedCampaign} sizes="400px" />
-              <span className="absolute right-2 top-2 rounded-md bg-[#6C5FE6] px-2 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-white">
-                YOUR DRAFT
-              </span>
-            </button>
-          )}
         </div>
 
         {/* Canvas controls */}
@@ -756,6 +753,11 @@ export function CanvasScreen({
             </div>
 
             {/* CTA buttons */}
+            {ctaNotice && (
+              <div className="mb-3 rounded-xl bg-[#6C5FE6]/10 border border-[#6C5FE6]/20 px-3 py-2 text-xs font-['Outfit'] font-semibold text-[#6C5FE6]">
+                {ctaNotice}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2 mb-6">
               {[
                 { icon: ExternalLink, label: 'Visit Website', color: 'bg-[#6C5FE6] text-white' },
@@ -787,7 +789,52 @@ export function CanvasScreen({
               ].map(({ icon: Icon, label, color }) => (
                 <button
                   key={label}
-                  onClick={() => trackAdClick(selectedAd, label)}
+                  onClick={() => {
+                    trackAdClick(selectedAd, label)
+                    const showNotice = (msg: string) => {
+                      setCtaNotice(msg)
+                      setTimeout(() => setCtaNotice(null), 2500)
+                    }
+                    const rawWebsite = selectedAd.website?.trim()
+                    const normalizedUrl = rawWebsite
+                      ? rawWebsite.startsWith('http')
+                        ? rawWebsite
+                        : `https://${rawWebsite}`
+                      : ''
+                    const rawPhone = selectedAd.phone?.trim() || ''
+                    const phoneDigits = rawPhone.replace(/\D/g, '')
+
+                    if (label === 'Visit Website' || label === 'Shop Now') {
+                      if (normalizedUrl) {
+                        window.open(normalizedUrl, '_blank', 'noopener,noreferrer')
+                      } else {
+                        showNotice('Website URL not provided by this advertiser.')
+                      }
+                    } else if (label === 'Call Now') {
+                      if (rawPhone) {
+                        window.location.href = `tel:${rawPhone.replace(/\s+/g, '')}`
+                      } else {
+                        showNotice('Phone number not provided by this advertiser.')
+                      }
+                    } else if (label === 'WhatsApp') {
+                      if (phoneDigits) {
+                        const text = encodeURIComponent(`Hi ${selectedAd.brand}, I saw your ad on PixelWord!`)
+                        window.open(`https://wa.me/${phoneDigits}?text=${text}`, '_blank', 'noopener,noreferrer')
+                      } else {
+                        showNotice('WhatsApp contact not provided by this advertiser.')
+                      }
+                    } else if (label === 'Directions') {
+                      const query = encodeURIComponent(selectedAd.location || formattedCity)
+                      window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank', 'noopener,noreferrer')
+                    } else if (label === 'Share Ad') {
+                      const shareUrl = window.location.href
+                      if (navigator.share) {
+                        navigator.share({ title: selectedAd.brand || 'PixelWord Ad', url: shareUrl }).catch(() => {})
+                      } else if (navigator.clipboard) {
+                        navigator.clipboard.writeText(shareUrl).then(() => showNotice('Canvas link copied to clipboard!')).catch(() => {})
+                      }
+                    }
+                  }}
                   className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-['Outfit'] font-medium transition-all hover:opacity-80 cursor-pointer ${color}`}
                 >
                   <Icon size={14} /> {label}

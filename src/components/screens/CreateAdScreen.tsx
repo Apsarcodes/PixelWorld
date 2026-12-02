@@ -195,6 +195,7 @@ export function CreateAdScreen({
       <AdPreviewScreen
         onBack={() => setStep(1)}
         onNavigate={onNavigate}
+        onProceedToCheckout={() => setStep(3)}
         campaign={savedCampaign as StoredCampaign}
       />
     )

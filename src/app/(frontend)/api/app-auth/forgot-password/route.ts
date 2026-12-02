@@ -36,7 +36,7 @@ export async function POST(request: Request) {
 
     // Generate 6-digit numeric OTP code
     const otp = Math.floor(100000 + Math.random() * 900000).toString()
-    savePasswordResetOtp(email, otp)
+    await savePasswordResetOtp(email, otp)
 
     // Dispatch email via Resend
     await sendPasswordResetOtpEmail({ to: email, otp }).catch((err) => {

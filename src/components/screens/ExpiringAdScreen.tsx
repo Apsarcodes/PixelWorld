@@ -9,9 +9,11 @@ import { previewAuthorizationHeaders } from '@/lib/session'
 export function ExpiringAdScreen({
   onNavigate,
   campaigns = [],
+  onRenewCampaign,
 }: {
   onNavigate: (s: Screen) => void
   campaigns?: StoredCampaign[]
+  onRenewCampaign?: (campaign: StoredCampaign) => void
 }) {
   const expiringCampaign = campaigns.find((c) => {
     if (!c.endsAt) return false
@@ -158,7 +160,12 @@ export function ExpiringAdScreen({
           </div>
 
           <div className="flex gap-4">
-            <PrimaryBtn className="flex-1 justify-center" onClick={() => onNavigate('checkout')}>
+            <PrimaryBtn
+              className="flex-1 justify-center"
+              onClick={() =>
+                onRenewCampaign ? onRenewCampaign(expiringCampaign) : onNavigate('checkout')
+              }
+            >
               Renew for 30 Days — ₹{renewalPrice.totalAmount.toLocaleString('en-IN')} <ArrowRight size={16} />
             </PrimaryBtn>
             <GhostBtn className="flex-1 justify-center" onClick={() => onNavigate('dashboard')}>

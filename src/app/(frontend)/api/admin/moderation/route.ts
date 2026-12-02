@@ -2,6 +2,14 @@ import { appAuth } from '@/lib/app-auth'
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { sanitizeString } from '@/lib/security'
+import { isOwnerEmail } from '@/constants/auth'
+
+function checkIsAdmin(user: any): boolean {
+  if (!user) return false
+  return Boolean(
+    user.collection === 'admins' || user.role === 'admin' || isOwnerEmail(user.email),
+  )
+}
 
 export async function GET(request: Request) {
   try {
@@ -12,30 +20,52 @@ export async function GET(request: Request) {
     }
 
     const user = await appAuth.payloadUser(request)
-    // Admin check: Payload Admin user, or app user with admin role/mock
-    const isAdmin = user && ((user as any).collection === 'admins' || (user as any).role === 'admin' || user.email?.includes('admin'))
-    
-    try {
-      const payload = await getPayloadClient()
-      const campaigns = await payload.find({
-        collection: 'campaigns',
-        limit: 25,
-        depth: 1,
-        sort: '-createdAt',
-      })
-
-      return Response.json({
-        ok: true,
-        campaigns: campaigns.docs,
-        total: campaigns.totalDocs,
-      })
-    } catch {
-      return Response.json({
-        ok: true,
-        campaigns: [],
-        total: 0,
-      })
+    if (!checkIsAdmin(user)) {
+      return Response.json({ error: 'Forbidden. Admin privileges required.' }, { status: 403 })
     }
+
+    const payload = await getPayloadClient()
+    const campaigns = await payload.find({
+      collection: 'campaigns',
+      draft: true,
+      where: {
+        _status: { equals: 'draft' },
+      },
+      limit: 50,
+      depth: 1,
+      sort: '-updatedAt',
+      overrideAccess: true,
+    })
+
+    const serialized = campaigns.docs.map((c: any) => ({
+      id: c.id,
+      name: c.name,
+      brandName: c.brandName,
+      headline: c.headline,
+      description: c.description ?? '',
+      callToAction: c.callToAction,
+      width: c.width,
+      height: c.height,
+      startsAt: c.startsAt,
+      endsAt: c.endsAt,
+      status: c._status || 'draft',
+      creative:
+        c.creative && typeof c.creative === 'object'
+          ? {
+              id: c.creative.id,
+              url: c.creative.externalURL || c.creative.url,
+              alt: c.creative.alt,
+              width: c.creative.width,
+              height: c.creative.height,
+            }
+          : { id: c.creative },
+    }))
+
+    return Response.json({
+      ok: true,
+      campaigns: serialized,
+      total: serialized.length,
+    })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to fetch moderation queue'
     return Response.json({ error: message }, { status: 500 })
@@ -51,6 +81,10 @@ export async function POST(request: Request) {
     }
 
     const user = await appAuth.payloadUser(request)
+    if (!checkIsAdmin(user)) {
+      return Response.json({ error: 'Forbidden. Admin privileges required.' }, { status: 403 })
+    }
+
     const body = (await request.json()) as Record<string, unknown>
     const campaignId = body.campaignId as string | number
     const action = body.action as 'approve' | 'reject' | 'flag' | 'takedown'
@@ -83,88 +117,100 @@ export async function POST(request: Request) {
       takedown: 'takedown',
     }
 
-    let updatedCampaign = null
+    const payload = await getPayloadClient()
 
-    try {
-      const payload = await getPayloadClient()
+    // Fetch campaign first to know owner for notification
+    const campaignDoc = (await payload.findByID({
+      collection: 'campaigns',
+      id: campaignId,
+      draft: true,
+      overrideAccess: true,
+    })) as any
 
-      // 1. Record moderation review
-      await payload.create({
-        collection: 'moderation-reviews' as any,
-        data: {
-          campaign: campaignId,
-          reviewer: user?.id ?? 1,
-          action: reviewActionMap[action],
-          reason: reason || undefined,
-          notes: notes || undefined,
-          reviewedAt: new Date().toISOString(),
-        },
-        overrideAccess: true,
-      })
-
-      // 2. Update campaign
-      updatedCampaign = await payload.update({
-        collection: 'campaigns',
-        id: campaignId,
-        data: {
-          _status: statusMap[action] as any,
-        },
-        overrideAccess: true,
-      })
-
-      // 3. Log to audit trail
-      await payload.create({
-        collection: 'audit-logs' as any,
-        data: {
-          actorType: (user as any)?.collection === 'admins' ? 'admin' : 'user',
-          actorId: String(user?.id ?? 'admin'),
-          actorEmail: user?.email ?? 'admin@pixelworld.internal',
-          action: `campaign.moderation.${action}`,
-          resourceType: 'campaigns',
-          resourceId: String(campaignId),
-          changes: { action, reason, notes },
-          status: 'success',
-        },
-        overrideAccess: true,
-      })
-
-      // 4. Create notification for campaign creator
-      if (updatedCampaign && (updatedCampaign as any).createdBy) {
-        const creatorId = typeof (updatedCampaign as any).createdBy === 'object'
-          ? (updatedCampaign as any).createdBy.id
-          : (updatedCampaign as any).createdBy
-
-        const messageText = action === 'approve'
-          ? `Your campaign "${updatedCampaign.name}" has been approved and is now live on the canvas!`
-          : action === 'reject'
-            ? `Your campaign "${updatedCampaign.name}" was not approved: ${reason}`
-            : `Your campaign "${updatedCampaign.name}" needs attention: ${reason || notes}`
-
-        await payload.create({
-          collection: 'notifications' as any,
-          data: {
-            user: creatorId,
-            title: `Campaign Moderation: ${action.toUpperCase()}`,
-            message: messageText,
-            type: action === 'approve' ? 'success' : action === 'reject' ? 'error' : 'warning',
-            read: false,
-          },
-          overrideAccess: true,
-        })
-      }
-    } catch {
-      // Standalone memory handling
+    if (!campaignDoc) {
+      return Response.json({ error: 'Campaign not found' }, { status: 404 })
     }
+
+    // 1. Record moderation review
+    await payload.create({
+      collection: 'moderation-reviews' as any,
+      data: {
+        campaign: campaignId,
+        reviewer: user?.id,
+        action: reviewActionMap[action],
+        reason: reason || undefined,
+        notes: notes || undefined,
+        reviewedAt: new Date().toISOString(),
+      },
+      overrideAccess: true,
+    }).catch(() => {})
+
+    // 2. Update campaign
+    const updatedCampaign = await payload.update({
+      collection: 'campaigns',
+      id: campaignId,
+      data: {
+        _status: statusMap[action] as any,
+      },
+      overrideAccess: true,
+    })
+
+    // 3. Notify campaign owner
+    const ownerId =
+      campaignDoc.createdBy && typeof campaignDoc.createdBy === 'object'
+        ? campaignDoc.createdBy.id
+        : campaignDoc.createdBy
+    const orgId =
+      campaignDoc.organization && typeof campaignDoc.organization === 'object'
+        ? campaignDoc.organization.id
+        : campaignDoc.organization
+
+    if (ownerId) {
+      await payload.create({
+        collection: 'notifications' as any,
+        data: {
+          user: ownerId,
+          ...(orgId ? { organization: orgId } : {}),
+          title:
+            action === 'approve'
+              ? 'Campaign Approved & Live'
+              : `Campaign ${reviewActionMap[action]}`,
+          message:
+            action === 'approve'
+              ? `Your campaign "${campaignDoc.name}" has been approved and is now live.`
+              : `Your campaign "${campaignDoc.name}" was marked as ${reviewActionMap[action]}.${reason ? ` Reason: ${reason}` : ''}`,
+          type: action === 'approve' ? 'success' : 'warning',
+          read: false,
+        },
+        overrideAccess: true,
+      }).catch(() => {})
+    }
+
+    // 4. Audit log
+    await payload.create({
+      collection: 'audit-logs' as any,
+      data: {
+        actorType: 'admin',
+        actorId: String(user?.id ?? 'admin'),
+        actorEmail: user?.email || 'admin@pixelword.in',
+        action: `moderation.${reviewActionMap[action]}`,
+        resourceType: 'campaign',
+        resourceId: String(campaignId),
+        changes: { reason, notes, newStatus: statusMap[action] },
+        status: 'success',
+      },
+      overrideAccess: true,
+    }).catch(() => {})
 
     return Response.json({
       ok: true,
-      campaignId,
       action,
-      status: statusMap[action],
-      reviewedAt: new Date().toISOString(),
+      campaignId,
+      newStatus: statusMap[action],
+      campaign: updatedCampaign,
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Moderation action failed'
-    return Response.json({ error: message }, { status: 500 })
+    const message = error instanceof Error ? error.message : 'Unable to process moderation action'
+    return Response.json({ error: message }, { status: 400 })
   }
 }

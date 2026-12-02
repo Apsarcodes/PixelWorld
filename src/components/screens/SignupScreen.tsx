@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react'
-import { AlertTriangle, ArrowRight, Check, ChevronLeft, Eye, Inbox, Phone, RefreshCw, Sparkles } from 'lucide-react'
+import React, { useState } from 'react'
+import { AlertTriangle, ArrowRight, Check, ChevronLeft, Eye, Phone, RefreshCw, Sparkles } from 'lucide-react'
 import type { Screen, AppUser } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn } from '@/components/common/UIComponents'
-import { GoogleIcon, AuthPanel, AuthInput, OtpInput } from '@/components/common/AuthComponents'
+import { GoogleIcon, AuthPanel, AuthInput } from '@/components/common/AuthComponents'
 import { savePreviewSession, previewAuthorizationHeaders } from '@/lib/session'
 
 export function SignupScreen({
@@ -12,7 +12,7 @@ export function SignupScreen({
   onNavigate: (s: Screen) => void
   onAuthenticated: (user: AppUser) => void
 }) {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1)
+  const [step, setStep] = useState<1 | 2 | 3>(1)
   // step 1 — credentials
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
@@ -26,11 +26,8 @@ export function SignupScreen({
   const [company, setCompany] = useState('')
   const [agreed, setAgreed] = useState(false)
   const [selectedCats, setSelectedCats] = useState<string[]>([])
-  // step 3 — email OTP
-  const [emailOtp, setEmailOtp] = useState<string[]>(Array(6).fill(''))
-  const [otpError, setOtpError] = useState('')
-  const [resendTimer, setResendTimer] = useState(30)
-  // step 4 — onboarding
+  // step 3 — onboarding
+  const [createdUser, setCreatedUser] = useState<AppUser | null>(null)
   const [onboardGoal, setOnboardGoal] = useState('')
   const [loading, setLoading] = useState(false)
   const [signupError, setSignupError] = useState('')
@@ -47,13 +44,6 @@ export function SignupScreen({
             : 3
   const pwLabels = ['', 'Weak', 'Fair', 'Good', 'Strong']
   const pwColors = ['', 'bg-red-400', 'bg-amber-400', 'bg-yellow-400', 'bg-[#00A882]']
-
-  useEffect(() => {
-    if (step !== 3) return
-    setResendTimer(30)
-    const t = setInterval(() => setResendTimer((n) => (n > 0 ? n - 1 : 0)), 1000)
-    return () => clearInterval(t)
-  }, [step])
 
   const handleCreateAccount = async () => {
     setSignupError('')
@@ -90,8 +80,8 @@ export function SignupScreen({
       if (!session.user) {
         throw new Error('We could not verify your sign-in session. Please try again.')
       }
-      onAuthenticated(session.user)
-      setStep(4)
+      setCreatedUser(session.user)
+      setStep(3)
     } catch (createError) {
       setSignupError(
         createError instanceof Error ? createError.message : 'Unable to create account.',
@@ -101,21 +91,37 @@ export function SignupScreen({
     }
   }
 
-  const handleVerifyEmail = () => {
-    if (emailOtp.join('').length < 6) {
-      setOtpError('Please enter the full 6-digit code.')
-      return
-    }
-    setOtpError('')
+  const handleFinish = async () => {
     setLoading(true)
-    setTimeout(() => {
+    let updatedUser = createdUser
+    try {
+      if (onboardGoal) {
+        const res = await fetch('/api/app-auth/profile', {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...previewAuthorizationHeaders(),
+          },
+          body: JSON.stringify({ onboardingGoal: onboardGoal }),
+        })
+        if (res.ok) {
+          const data = await res.json().catch(() => null)
+          if (data?.user) {
+            updatedUser = data.user
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: still finish onboarding cleanly
+    } finally {
       setLoading(false)
-      setStep(4)
-    }, 1000)
-  }
-
-  const handleFinish = () => {
-    onNavigate('dashboard')
+    }
+    if (updatedUser) {
+      onAuthenticated(updatedUser)
+    } else {
+      onNavigate('dashboard')
+    }
   }
 
   const leftPanel = (
@@ -132,7 +138,7 @@ export function SignupScreen({
     />
   )
 
-  const STEP_LABELS = ['Account details', 'Profile & role', 'Account created', 'Get started']
+  const STEP_LABELS = ['Account details', 'Profile & role', 'Get started']
 
   const StepIndicator = () => (
     <div className="flex items-center gap-1.5 mb-8">
@@ -452,95 +458,7 @@ export function SignupScreen({
     )
 
   // ── Step 3: Verify Email ─────────────────────────────────────────────────────
-  if (step === 3)
-    return (
-      <div className="min-h-screen bg-background flex">
-        {leftPanel}
-        <div className="flex-1 flex flex-col items-center justify-center px-8 py-12 overflow-y-auto">
-          <div className="w-full max-w-md">
-            <button
-              type="button"
-              onClick={() => onNavigate('landing')}
-              className="flex items-center gap-2 text-muted-foreground hover:text-foreground text-sm font-['Outfit'] font-semibold mb-6 transition-colors cursor-pointer"
-            >
-              <ChevronLeft size={16} /> Back to Home
-            </button>
-            <div className="lg:hidden mb-6">
-              <PwLogo size="sm" />
-            </div>
-            <StepIndicator />
-
-            <div className="w-14 h-14 rounded-2xl bg-[#00A882]/12 flex items-center justify-center mb-6">
-              <Inbox size={26} className="text-[#00A882]" />
-            </div>
-            <div className="mb-2">
-              <h1 className="font-['Outfit'] font-black text-3xl text-foreground mb-1">
-                Verify your email
-              </h1>
-              <p className="text-muted-foreground font-['Inter'] text-sm">
-                We sent a 6-digit code to <strong className="text-foreground">{email}</strong>.
-                Enter it below to activate your account.
-              </p>
-            </div>
-
-            <div className="my-8">
-              <OtpInput value={emailOtp} onChange={setEmailOtp} />
-              {otpError && (
-                <p className="text-center text-xs text-red-500 font-['Inter'] mt-3 flex items-center justify-center gap-1">
-                  <AlertTriangle size={11} /> {otpError}
-                </p>
-              )}
-            </div>
-
-            <PrimaryBtn
-              full
-              onClick={handleVerifyEmail}
-              disabled={loading || emailOtp.join('').length < 6}
-            >
-              {loading ? (
-                <>
-                  <RefreshCw size={15} className="animate-spin" /> Verifying…
-                </>
-              ) : (
-                <>
-                  Verify & Continue <ArrowRight size={15} />
-                </>
-              )}
-            </PrimaryBtn>
-
-            <div className="flex items-center justify-center gap-2 mt-5">
-              <span className="text-sm text-muted-foreground font-['Inter']">Didn't get it?</span>
-              {resendTimer > 0 ? (
-                <span className="text-sm text-muted-foreground font-['JetBrains_Mono']">
-                  Resend in {resendTimer}s
-                </span>
-              ) : (
-                <button
-                  onClick={() => {
-                    setEmailOtp(Array(6).fill(''))
-                    setResendTimer(30)
-                  }}
-                  className="text-sm text-[#6C5FE6] font-['Outfit'] font-semibold hover:underline"
-                >
-                  Resend code
-                </button>
-              )}
-            </div>
-
-            <div className="mt-3 text-center">
-              <button
-                onClick={() => setStep(1)}
-                className="text-xs text-muted-foreground hover:text-foreground font-['Inter'] hover:underline"
-              >
-                Wrong email? Go back and change it
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
-
-  // ── Step 4: Onboarding ───────────────────────────────────────────────────────
+  // ── Step 3: Onboarding ───────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-background flex">
       {leftPanel}

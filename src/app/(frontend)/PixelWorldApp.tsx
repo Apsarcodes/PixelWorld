@@ -90,7 +90,28 @@ export default function PixelWorldApp({
     return 'mumbai'
   })
   const [campaigns, setCampaigns] = useState<StoredCampaign[]>([])
-  const [activeCampaign, setActiveCampaign] = useState<StoredCampaign | null>(null)
+  const [activeCampaign, setActiveCampaignState] = useState<StoredCampaign | null>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = sessionStorage.getItem('pixelworld_active_campaign')
+        if (stored) return JSON.parse(stored) as StoredCampaign
+      } catch {}
+    }
+    return null
+  })
+
+  const setActiveCampaign = (campaign: StoredCampaign | null) => {
+    setActiveCampaignState(campaign)
+    if (typeof window !== 'undefined') {
+      try {
+        if (campaign) {
+          sessionStorage.setItem('pixelworld_active_campaign', JSON.stringify(campaign))
+        } else {
+          sessionStorage.removeItem('pixelworld_active_campaign')
+        }
+      } catch {}
+    }
+  }
 
   const [history, setHistory] = useState<Screen[]>([])
 
@@ -302,7 +323,7 @@ export default function PixelWorldApp({
 
   const openCampaign = (campaign: StoredCampaign) => {
     setActiveCampaign(campaign)
-    setScreen('create-ad')
+    nav('create-ad')
   }
 
   return (
@@ -348,9 +369,23 @@ export default function PixelWorldApp({
           campaigns={campaigns}
           onOpenCampaign={openCampaign}
           user={currentUser}
+          onLogout={logout}
+          onUserUpdated={(updatedUser) => {
+            currentUserRef.current = updatedUser
+            setCurrentUser(updatedUser)
+          }}
         />
       )}
-      {screen === 'expiring' && <ExpiringAdScreen onNavigate={nav} campaigns={campaigns} />}
+      {screen === 'expiring' && (
+        <ExpiringAdScreen
+          onNavigate={nav}
+          campaigns={campaigns}
+          onRenewCampaign={(camp) => {
+            setActiveCampaign(camp)
+            nav('checkout')
+          }}
+        />
+      )}
       {screen === 'admin' && <AdminDashboard onNavigate={nav} />}
       {screen === 'admin-mod' && <AdminModeration onNavigate={nav} />}
       {screen === 'admin-canvas' && <AdminCanvasScreen onNavigate={nav} />}
@@ -383,7 +418,15 @@ export default function PixelWorldApp({
         />
       )}
       {screen === 'profile' && currentUser && (
-        <UserProfileScreen onNavigate={nav} user={currentUser} onLogout={logout} />
+        <UserProfileScreen
+          onNavigate={nav}
+          user={currentUser}
+          onLogout={logout}
+          onUserUpdated={(updatedUser) => {
+            currentUserRef.current = updatedUser
+            setCurrentUser(updatedUser)
+          }}
+        />
       )}
     </div>
   )

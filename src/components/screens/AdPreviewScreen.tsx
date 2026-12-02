@@ -7,10 +7,12 @@ import { CreativeImage } from '@/components/common/CreativeImage'
 export function AdPreviewScreen({
   onBack,
   onNavigate,
+  onProceedToCheckout,
   campaign,
 }: {
   onBack: () => void
   onNavigate: (s: Screen) => void
+  onProceedToCheckout?: () => void
   campaign: StoredCampaign
 }) {
   const [mode, setMode] = useState<'canvas' | 'hover' | 'detail'>('canvas')
@@ -24,7 +26,10 @@ export function AdPreviewScreen({
           <GhostBtn small onClick={onBack}>
             <Edit2 size={14} /> Back to Edit
           </GhostBtn>
-          <PrimaryBtn small onClick={() => onNavigate('checkout')}>
+          <PrimaryBtn
+            small
+            onClick={() => (onProceedToCheckout ? onProceedToCheckout() : onNavigate('checkout'))}
+          >
             Continue to Payment <ArrowRight size={14} />
           </PrimaryBtn>
         </div>
@@ -58,7 +63,7 @@ export function AdPreviewScreen({
               <div className="w-20 h-20 rounded-lg bg-[#FF6B35] opacity-50" />
             </div>
             <p className="text-center text-xs text-muted-foreground font-['JetBrains_Mono'] mt-2">
-              Your ad appears on the Chennai canvas alongside other advertisers
+              Your ad appears on the {campaign.city || 'selected'} canvas alongside other advertisers
             </p>
           </div>
         )}
@@ -96,10 +101,10 @@ export function AdPreviewScreen({
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-[#6C5FE6] text-white text-sm font-['Outfit'] font-semibold">
-                  <ExternalLink size={14} /> Visit Website
+                  <ExternalLink size={14} /> {campaign.callToAction || 'Visit Website'}
                 </div>
                 <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-black/8 text-sm font-['Outfit'] text-foreground">
-                  <Phone size={14} /> Call Now
+                  <Phone size={14} /> {campaign.city || 'Local Canvas'}
                 </div>
               </div>
             </div>

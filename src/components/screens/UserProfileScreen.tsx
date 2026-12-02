@@ -1,7 +1,29 @@
-import React, { useState } from 'react'
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Edit2, Laptop, Layers, LayoutDashboard, LogOut, Phone, Plus, Settings, Shield, Smartphone, Upload, UserCircle, Users, X } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { AlertTriangle, ArrowLeft, Check, Laptop, Layers, LayoutDashboard, LogOut, Phone, Settings, Shield, Smartphone, Users } from 'lucide-react'
 import type { Screen, AppUser, TeamMember } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
+import { previewAuthorizationHeaders } from '@/lib/session'
+
+function getBrowserSessionLabel(): { device: string; platform: string } {
+  if (typeof navigator === 'undefined') {
+    return { device: 'Current Browser Session', platform: 'Web' }
+  }
+  const ua = navigator.userAgent || ''
+  let browser = 'Web Browser'
+  if (ua.includes('Edg/')) browser = 'Microsoft Edge'
+  else if (ua.includes('Chrome/') && !ua.includes('Edg/')) browser = 'Google Chrome'
+  else if (ua.includes('Safari/') && !ua.includes('Chrome/')) browser = 'Safari'
+  else if (ua.includes('Firefox/')) browser = 'Mozilla Firefox'
+
+  let os = 'Desktop'
+  if (ua.includes('Mac OS X')) os = 'macOS'
+  else if (ua.includes('iPhone') || ua.includes('iPad')) os = 'iOS'
+  else if (ua.includes('Android')) os = 'Android'
+  else if (ua.includes('Windows')) os = 'Windows'
+  else if (ua.includes('Linux')) os = 'Linux'
+
+  return { device: `${browser} on ${os}`, platform: os }
+}
 
 const PLATFORM_ROLES = [
   {
@@ -36,67 +58,126 @@ export function UserProfileScreen({
   onNavigate,
   user,
   onLogout,
+  onUserUpdated,
 }: {
   onNavigate: (s: Screen) => void
   user: AppUser
   onLogout: () => void
+  onUserUpdated?: (user: AppUser) => void
 }) {
   const [activeTab, setActiveTab] = useState<
     'profile' | 'security' | 'team' | 'permissions' | 'sessions'
   >('profile')
-  const [inviteEmail, setInviteEmail] = useState('')
-  const [inviteRole, setInviteRole] = useState('manager')
-  const [members, setMembers] = useState<TeamMember[]>([
-    {
-      id: 1,
-      name: `${user.firstName} ${user.lastName ?? ''}`.trim() || 'Owner',
-      email: user.email,
-      role: 'owner',
-      avatar: ((user.firstName?.[0] || 'U') + (user.lastName?.[0] || '')).toUpperCase(),
-      status: 'active',
-      joined: 'Active',
-      lastActive: 'Just now',
-    },
-  ])
-  const [editingMember, setEditingMember] = useState<number | null>(null)
+  const defaultMember: TeamMember = {
+    id: 1,
+    name: `${user.firstName} ${user.lastName ?? ''}`.trim() || 'Account Owner',
+    email: user.email,
+    role: user.role === 'admin' ? 'admin' : 'user',
+    avatar: ((user.firstName?.[0] || 'U') + (user.lastName?.[0] || '')).toUpperCase(),
+    status: 'active',
+    joined: 'Active',
+    lastActive: 'Current session',
+  }
+  const [members, setMembers] = useState<TeamMember[]>([defaultMember])
+  const [teamLoading, setTeamLoading] = useState(false)
   const [profileName, setProfileName] = useState(`${user.firstName} ${user.lastName ?? ''}`.trim())
-  const [profileEmail, setProfileEmail] = useState(user.email)
   const [profilePhone, setProfilePhone] = useState(user.phone ?? '')
   const [profileCompany, setProfileCompany] = useState(user.company ?? '')
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [sessionDevice] = useState(() => getBrowserSessionLabel())
 
-  const handleSave = () => {
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
-  }
+  useEffect(() => {
+    setProfileName(`${user.firstName} ${user.lastName ?? ''}`.trim())
+    setProfilePhone(user.phone ?? '')
+    setProfileCompany(user.company ?? '')
+  }, [user])
 
-  const handleInvite = () => {
-    if (!inviteEmail) return
-    setMembers([
-      ...members,
-      {
-        id: Date.now(),
-        name: inviteEmail.split('@')[0],
-        email: inviteEmail,
-        role: inviteRole,
-        avatar: inviteEmail.slice(0, 2).toUpperCase(),
-        status: 'invited',
-        joined: '—',
-        lastActive: 'Pending',
-      },
-    ])
-    setInviteEmail('')
-  }
+  useEffect(() => {
+    let mounted = true
+    setTeamLoading(true)
+    fetch('/api/app-auth/profile', {
+      credentials: 'include',
+      headers: previewAuthorizationHeaders(),
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!mounted || !data) return
+        if (Array.isArray(data.teamMembers) && data.teamMembers.length > 0) {
+          setMembers(
+            data.teamMembers.map((m: { id: string | number; name: string; email: string; role: string; status: string; joined?: string }, idx: number) => ({
+              id: typeof m.id === 'number' ? m.id : idx + 1,
+              name: m.name || m.email,
+              email: m.email,
+              role: m.role === 'owner' || m.role === 'admin' ? 'admin' : 'user',
+              avatar: (m.name || m.email).slice(0, 2).toUpperCase(),
+              status: m.status === 'active' ? 'active' : 'invited',
+              joined: m.joined ? new Date(m.joined).toLocaleDateString('en-IN') : 'Active',
+              lastActive: m.email === user.email ? 'Active now' : 'Synced',
+            })),
+          )
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setTeamLoading(false)
+      })
+    return () => {
+      mounted = false
+    }
+  }, [user.email])
 
-  const removeMember = (id: number) => setMembers(members.filter((m) => m.id !== id))
+  const initials =
+    profileName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0].toUpperCase())
+      .join('') ||
+    user.email[0]?.toUpperCase() ||
+    'U'
 
-  const updateRole = (id: number, role: string) => {
-    setMembers(members.map((m) => (m.id === id ? { ...m, role } : m)))
-    setEditingMember(null)
+  const handleSave = async () => {
+    setSaveError('')
+    setSaving(true)
+    const parts = profileName.trim().split(/\s+/).filter(Boolean)
+    const firstName = parts[0] || user.firstName || 'User'
+    const lastName = parts.slice(1).join(' ')
+    try {
+      const res = await fetch('/api/app-auth/profile', {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...previewAuthorizationHeaders(),
+        },
+        body: JSON.stringify({
+          firstName,
+          lastName,
+          phone: profilePhone.trim(),
+          company: profileCompany.trim(),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to save profile changes.')
+      }
+      if (data.user && onUserUpdated) {
+        onUserUpdated(data.user)
+      }
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2500)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to save profile.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const tabs = [
-    { id: 'profile', label: 'Profile', icon: UserCircle },
+    { id: 'profile', label: 'Profile', icon: Users },
     { id: 'security', label: 'Security', icon: Shield },
     { id: 'team', label: 'Team', icon: Users },
     { id: 'permissions', label: 'Permissions', icon: Layers },
@@ -135,16 +216,16 @@ export function UserProfileScreen({
           {/* Avatar card */}
           <div className="rounded-2xl border border-black/8 bg-card p-5 mb-4 flex flex-col items-center gap-3">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#6C5FE6] to-[#4C3FBF] flex items-center justify-center text-white font-['Outfit'] font-black text-xl">
-              AS
+              {initials}
             </div>
             <div className="text-center">
-              <div className="font-['Outfit'] font-bold text-sm text-foreground">{profileName}</div>
+              <div className="font-['Outfit'] font-bold text-sm text-foreground">{profileName || user.email}</div>
               <div className="text-xs text-muted-foreground font-['JetBrains_Mono'] mt-0.5">
-                {profileCompany}
+                {profileCompany || 'PixelWord Advertiser'}
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-[#6C5FE6]/12 text-[#6C5FE6] text-xs font-['Outfit'] font-bold">
-              Owner
+            <span className="px-2.5 py-1 rounded-full bg-[#6C5FE6]/12 text-[#6C5FE6] text-xs font-['Outfit'] font-bold capitalize">
+              {user.role === 'admin' ? 'Admin' : user.accountType || 'Advertiser'}
             </span>
           </div>
 
@@ -194,95 +275,83 @@ export function UserProfileScreen({
               <div className="rounded-2xl border border-black/8 bg-card p-7">
                 <div className="flex items-center gap-5 mb-8 pb-7 border-b border-black/6">
                   <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-[#6C5FE6] to-[#4C3FBF] flex items-center justify-center text-white font-['Outfit'] font-black text-2xl">
-                    AS
+                    {initials}
                   </div>
                   <div>
                     <div className="font-['Outfit'] font-bold text-foreground mb-1">
-                      {profileName}
+                      {profileName || user.email}
                     </div>
                     <div className="text-sm text-muted-foreground font-['JetBrains_Mono']">
-                      {profileEmail}
+                      {user.email}
                     </div>
-                    <div className="flex gap-2 mt-3">
-                      <GhostBtn small>
-                        <Upload size={13} /> Upload photo
-                      </GhostBtn>
-                      <GhostBtn small>Remove</GhostBtn>
+                    <div className="flex gap-2 mt-2">
+                      <Badge color="purple">{user.accountType || 'advertiser'}</Badge>
+                      {user.onboardingGoal && <Badge color="teal">Goal: {user.onboardingGoal}</Badge>}
                     </div>
                   </div>
                 </div>
 
+                {saveError && (
+                  <div className="mb-5 p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 text-xs font-['Outfit'] font-bold flex items-center gap-2">
+                    <AlertTriangle size={14} /> {saveError}
+                  </div>
+                )}
+                {saved && (
+                  <div className="mb-5 p-3.5 rounded-xl bg-[#00A882]/10 border border-[#00A882]/20 text-[#00A882] text-xs font-['Outfit'] font-bold flex items-center gap-2">
+                    <Check size={14} /> Profile saved to your account!
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-5">
-                  {[
-                    { label: 'Full Name', value: profileName, set: setProfileName, type: 'text' },
-                    {
-                      label: 'Email Address',
-                      value: profileEmail,
-                      set: setProfileEmail,
-                      type: 'email',
-                    },
-                    {
-                      label: 'Phone Number',
-                      value: profilePhone,
-                      set: setProfilePhone,
-                      type: 'tel',
-                    },
-                    {
-                      label: 'Company Name',
-                      value: profileCompany,
-                      set: setProfileCompany,
-                      type: 'text',
-                    },
-                  ].map(({ label, value, set, type }) => (
-                    <div key={label}>
-                      <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
-                        {label}
-                      </label>
-                      <input
-                        type={type}
-                        value={value}
-                        onChange={(e) => set(e.target.value)}
-                        className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 focus:bg-white transition-colors"
-                      />
-                    </div>
-                  ))}
                   <div>
                     <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
-                      Account Type
+                      Full Name
                     </label>
-                    <div className="relative">
-                      <select className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none appearance-none cursor-pointer">
-                        {['Business', 'Individual', 'Agency'].map((o) => (
-                          <option key={o}>{o}</option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        size={13}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                      />
-                    </div>
+                    <input
+                      type="text"
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 focus:bg-white transition-colors"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
-                      Time Zone
+                      Email Address
                     </label>
-                    <div className="relative">
-                      <select className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none appearance-none cursor-pointer">
-                        {['IST (UTC+5:30)', 'UTC', 'PST (UTC-8)', 'EST (UTC-5)'].map((o) => (
-                          <option key={o}>{o}</option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        size={13}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                      />
-                    </div>
+                    <input
+                      type="email"
+                      value={user.email}
+                      disabled
+                      className="w-full bg-black/5 border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-muted-foreground cursor-not-allowed"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
+                      Phone Number
+                    </label>
+                    <input
+                      type="tel"
+                      value={profilePhone}
+                      onChange={(e) => setProfilePhone(e.target.value)}
+                      className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 focus:bg-white transition-colors"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
+                      Company Name
+                    </label>
+                    <input
+                      type="text"
+                      value={profileCompany}
+                      onChange={(e) => setProfileCompany(e.target.value)}
+                      className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 focus:bg-white transition-colors"
+                    />
                   </div>
                 </div>
 
                 <div className="flex justify-end mt-6 pt-5 border-t border-black/6">
-                  <PrimaryBtn onClick={handleSave}>
-                    <Check size={14} /> Save changes
+                  <PrimaryBtn onClick={handleSave} disabled={saving}>
+                    <Check size={14} /> {saving ? 'Saving...' : 'Save changes'}
                   </PrimaryBtn>
                 </div>
               </div>
@@ -427,40 +496,16 @@ export function UserProfileScreen({
                 <Badge color="purple">{members.length} members</Badge>
               </div>
 
-              {/* Invite form */}
+              {/* Workspace sync notice */}
               <div className="rounded-2xl border border-[#6C5FE6]/20 bg-[#6C5FE6]/4 p-5">
-                <div className="text-sm font-['Outfit'] font-bold text-foreground mb-4 flex items-center gap-2">
-                  <Plus size={15} className="text-[#6C5FE6]" /> Invite a team member
+                <div className="text-sm font-['Outfit'] font-bold text-foreground mb-1 flex items-center gap-2">
+                  <Users size={15} className="text-[#6C5FE6]" /> Organization Membership
                 </div>
-                <div className="flex gap-3">
-                  <input
-                    value={inviteEmail}
-                    onChange={(e) => setInviteEmail(e.target.value)}
-                    placeholder="colleague@company.com"
-                    type="email"
-                    className="flex-1 bg-white border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50 transition-colors"
-                  />
-                  <div className="relative">
-                    <select
-                      value={inviteRole}
-                      onChange={(e) => setInviteRole(e.target.value)}
-                      className="bg-white border border-black/8 rounded-xl px-4 py-2.5 pr-9 text-sm font-['Outfit'] text-foreground focus:outline-none appearance-none cursor-pointer"
-                    >
-                      {PLATFORM_ROLES.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.label}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      size={13}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                    />
-                  </div>
-                  <PrimaryBtn small onClick={handleInvite}>
-                    <Plus size={13} /> Send invite
-                  </PrimaryBtn>
-                </div>
+                <p className="text-xs text-muted-foreground font-['Inter']">
+                  {teamLoading
+                    ? 'Loading team memberships from database...'
+                    : 'Members shown below are synchronized from your verified PixelWord organization records.'}
+                </p>
               </div>
 
               {/* Members table */}
@@ -468,7 +513,7 @@ export function UserProfileScreen({
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-black/6 bg-[#F5F7FC]">
-                      {['Member', 'Role', 'Status', 'Joined', 'Last active', ''].map((h) => (
+                      {['Member', 'Role', 'Status', 'Joined', 'Last active'].map((h) => (
                         <th
                           key={h}
                           className="text-left px-5 py-3 text-xs font-['Outfit'] font-bold text-muted-foreground"
@@ -504,26 +549,11 @@ export function UserProfileScreen({
                             </div>
                           </td>
                           <td className="px-5 py-3.5">
-                            {editingMember === m.id ? (
-                              <select
-                                defaultValue={m.role}
-                                onChange={(e) => updateRole(m.id, e.target.value)}
-                                autoFocus
-                                className="bg-[#EDF0F8] border border-[#6C5FE6]/30 rounded-lg px-2 py-1 text-xs font-['Outfit'] font-semibold text-[#6C5FE6] focus:outline-none cursor-pointer"
-                              >
-                                {PLATFORM_ROLES.map((r) => (
-                                  <option key={r.id} value={r.id}>
-                                    {r.label}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span
-                                className={`px-2.5 py-1 rounded-lg text-xs font-['Outfit'] font-bold ${roleObj?.color}`}
-                              >
-                                {roleObj?.label}
-                              </span>
-                            )}
+                            <span
+                              className={`px-2.5 py-1 rounded-lg text-xs font-['Outfit'] font-bold ${roleObj?.color}`}
+                            >
+                              {roleObj?.label}
+                            </span>
                           </td>
                           <td className="px-5 py-3.5">
                             <span
@@ -540,26 +570,6 @@ export function UserProfileScreen({
                           </td>
                           <td className="px-5 py-3.5 text-xs text-muted-foreground font-['JetBrains_Mono']">
                             {m.lastActive}
-                          </td>
-                          <td className="px-5 py-3.5">
-                            {m.id !== 1 && (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  onClick={() =>
-                                    setEditingMember(m.id === editingMember ? null : m.id)
-                                  }
-                                  className="p-1.5 rounded-lg hover:bg-[#EDF0F8] text-muted-foreground hover:text-[#6C5FE6] transition-colors"
-                                >
-                                  <Edit2 size={12} />
-                                </button>
-                                <button
-                                  onClick={() => removeMember(m.id)}
-                                  className="p-1.5 rounded-lg hover:bg-red-50 text-muted-foreground hover:text-red-500 transition-colors"
-                                >
-                                  <X size={12} />
-                                </button>
-                              </div>
-                            )}
                           </td>
                         </tr>
                       )
@@ -629,81 +639,35 @@ export function UserProfileScreen({
               </div>
 
               <div className="rounded-2xl border border-black/8 bg-card divide-y divide-black/5 overflow-hidden">
-                {[
-                  {
-                    device: 'Chrome on macOS',
-                    location: 'Chennai, India',
-                    ip: '103.28.xx.xx',
-                    time: 'Active now',
-                    icon: Laptop,
-                    current: true,
-                  },
-                  {
-                    device: 'Safari on iPhone 15',
-                    location: 'Chennai, India',
-                    ip: '103.28.xx.xx',
-                    time: '2 hours ago',
-                    icon: Smartphone,
-                    current: false,
-                  },
-                  {
-                    device: 'Chrome on Windows',
-                    location: 'Mumbai, India',
-                    ip: '49.44.xx.xx',
-                    time: '3 days ago',
-                    icon: Laptop,
-                    current: false,
-                  },
-                  {
-                    device: 'Firefox on Ubuntu',
-                    location: 'Bangalore, India',
-                    ip: '122.167.xx.xx',
-                    time: '7 days ago',
-                    icon: Laptop,
-                    current: false,
-                  },
-                ].map((s, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center gap-4 px-6 py-4 hover:bg-[#F5F7FC] transition-colors"
-                  >
-                    <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${s.current ? 'bg-[#6C5FE6]/12' : 'bg-[#EDF0F8]'}`}
-                    >
-                      <s.icon
-                        size={18}
-                        className={s.current ? 'text-[#6C5FE6]' : 'text-muted-foreground'}
-                      />
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-['Outfit'] font-semibold text-foreground">
-                          {s.device}
-                        </span>
-                        {s.current && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#00A882]/12 text-[#00A882] text-[10px] font-['Outfit'] font-bold">
-                            This device
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-muted-foreground font-['JetBrains_Mono'] mt-0.5">
-                        {s.location} · {s.ip} · {s.time}
-                      </div>
-                    </div>
-                    {!s.current && (
-                      <button className="text-xs text-red-500 font-['Outfit'] font-semibold hover:underline shrink-0">
-                        Revoke
-                      </button>
-                    )}
+                <div className="flex items-center gap-4 px-6 py-4 bg-[#F5F7FC]/60">
+                  <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[#6C5FE6]/12">
+                    <Laptop size={18} className="text-[#6C5FE6]" />
                   </div>
-                ))}
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-['Outfit'] font-semibold text-foreground">
+                        {sessionDevice.device}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#00A882]/12 text-[#00A882] text-[10px] font-['Outfit'] font-bold">
+                        This device
+                      </span>
+                    </div>
+                    <div className="text-xs text-muted-foreground font-['JetBrains_Mono'] mt-0.5">
+                      Signed in as {user.email} · {sessionDevice.platform} · Active now
+                    </div>
+                  </div>
+                  <button
+                    onClick={onLogout}
+                    className="px-3.5 py-1.5 rounded-lg border border-red-200 text-red-500 text-xs font-['Outfit'] font-semibold hover:bg-red-50 transition-colors cursor-pointer shrink-0"
+                  >
+                    Sign Out
+                  </button>
+                </div>
               </div>
 
-              <div className="flex justify-end">
-                <button className="px-5 py-2.5 rounded-xl border border-red-200 text-red-500 text-sm font-['Outfit'] font-semibold hover:bg-red-50 transition-all">
-                  Sign out all other devices
-                </button>
-              </div>
+              <p className="text-xs text-muted-foreground font-['Inter']">
+                Sessions are authenticated per browser via HTTP-only Payload session cookies. Signing out terminates this active session immediately.
+              </p>
             </div>
           )}
         </main>

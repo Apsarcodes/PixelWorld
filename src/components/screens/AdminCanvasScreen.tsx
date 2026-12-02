@@ -27,7 +27,7 @@ const CITIES = [
 ]
 
 export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => void }) {
-  const [selectedCity, setSelectedCity] = useState('chennai')
+  const [selectedCity, setSelectedCity] = useState('mumbai')
   const [tiles, setTiles] = useState<CanvasTile[]>([])
   const [selectedTile, setSelectedTile] = useState<CanvasTile | null>(null)
   const [filterStatus, setFilterStatus] = useState('all')
@@ -138,7 +138,6 @@ export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => v
   const availTiles = tiles.filter((t) => t.type === 'available')
   const totalSlots = tiles.length || 0
   const occupancyRate = totalSlots > 0 ? Math.round((adTiles.length / totalSlots) * 100) : 0
-  const totalRevenue = adTiles.length * 150
 
   const filteredTiles = tiles.filter((t) => {
     if (filterStatus === 'all') return true

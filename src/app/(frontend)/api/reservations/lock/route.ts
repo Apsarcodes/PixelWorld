@@ -3,18 +3,25 @@ import { appAuth } from '@/lib/app-auth'
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { paymentService } from '@/lib/payments/service'
+import type { SizeCategory } from '@/lib/pricing'
 
 export async function POST(request: Request) {
   try {
     const user = await appAuth.payloadUser(request)
     if (!user) {
-      return Response.json({ error: 'Please sign in to reserve this advertising space.' }, { status: 401 })
+      return Response.json(
+        { error: 'Please sign in to reserve this advertising space.' },
+        { status: 401 },
+      )
     }
 
     const ip = getClientIp(request)
     const rateLimit = checkRateLimit(`lock:${user.id}_${ip}`, { limit: 20, windowMs: 60000 })
     if (!rateLimit.success) {
-      return Response.json({ error: 'Too many reservation requests. Please wait a moment.' }, { status: 429 })
+      return Response.json(
+        { error: 'Too many reservation requests. Please wait a moment.' },
+        { status: 429 },
+      )
     }
 
     const body = (await request.json()) as Record<string, unknown>
@@ -24,19 +31,27 @@ export async function POST(request: Request) {
     }
 
     const rawDays = Number(body.durationDays)
-    const durationDays: 7 | 30 | 90 = rawDays === 7 ? 7 : rawDays === 90 ? 90 : 30
+    const durationDays =
+      Number.isFinite(rawDays) && rawDays >= 1 ? Math.min(365, Math.round(rawDays)) : 1
+    const city = typeof body.city === 'string' && body.city.trim() ? body.city.trim() : 'Mumbai'
+    const sizeCategory: SizeCategory =
+      body.sizeCategory === 'small' || body.sizeCategory === 'large'
+        ? body.sizeCategory
+        : 'medium'
     const campaignId = body.campaignId as string | number | undefined
 
     const organizationId =
-      user.defaultOrganization && typeof user.defaultOrganization === 'object' && 'id' in user.defaultOrganization
+      user.defaultOrganization &&
+      typeof user.defaultOrganization === 'object' &&
+      'id' in user.defaultOrganization
         ? (user.defaultOrganization as { id: string | number }).id
         : user.defaultOrganization || user.id
 
-    const lockExpiresAt = new Date(Date.now() + 15 * 60 * 1000) // 15-minute lock
-    const pricing = paymentService.calculatePrice({ durationDays })
+    const lockExpiresAt = new Date(Date.now() + 15 * 60 * 1000)
+    const pricing = paymentService.calculatePrice({ city, sizeCategory, durationDays })
     const reservationCode = `RES-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
 
-    let reservationRecord = {
+    const reservationRecord = {
       reservationCode,
       slotId,
       campaignId: campaignId || null,
@@ -52,8 +67,7 @@ export async function POST(request: Request) {
 
     try {
       const payload = await getPayloadClient()
-      
-      // Check for active conflict on the same slot
+
       const existingLocks = await payload.find({
         collection: 'reservations' as any,
         where: {
@@ -64,6 +78,7 @@ export async function POST(request: Request) {
           ],
         },
         limit: 1,
+        overrideAccess: true,
       })
 
       if (existingLocks.docs.length > 0) {
@@ -71,10 +86,55 @@ export async function POST(request: Request) {
         const isSelfLock = lock.user === user.id || lock.user?.id === user.id
         if (!isSelfLock) {
           return Response.json(
-            { error: 'This advertising space is currently on hold by another advertiser. Please select an adjacent tile or check back shortly.' },
-            { status: 409 }
+            {
+              error:
+                'This advertising space is currently on hold by another advertiser. Please select an adjacent tile or check back shortly.',
+            },
+            { status: 409 },
           )
         }
+      }
+
+      // Lock inventory slot directly if a DB slot exists for slotId
+      try {
+        const dbSlot = (await payload.findByID({
+          collection: 'inventory-slots' as any,
+          id: slotId,
+          overrideAccess: true,
+        })) as any
+        if (dbSlot) {
+          const lockActive =
+            dbSlot.status === 'reserved' &&
+            dbSlot.reservedUntil &&
+            new Date(dbSlot.reservedUntil).getTime() > Date.now()
+          const reservedById =
+            dbSlot.reservedBy && typeof dbSlot.reservedBy === 'object'
+              ? dbSlot.reservedBy.id
+              : dbSlot.reservedBy
+          if (lockActive && reservedById && String(reservedById) !== String(user.id)) {
+            return Response.json(
+              {
+                error:
+                  'This advertising space is currently held by another advertiser. Please choose another slot.',
+              },
+              { status: 409 },
+            )
+          }
+          if (dbSlot.status !== 'occupied') {
+            await payload.update({
+              collection: 'inventory-slots' as any,
+              id: dbSlot.id,
+              data: {
+                status: 'reserved',
+                reservedBy: user.id,
+                reservedUntil: lockExpiresAt.toISOString(),
+              },
+              overrideAccess: true,
+            })
+          }
+        }
+      } catch {
+        // Virtual grid slot ID
       }
 
       if (campaignId) {
@@ -96,19 +156,20 @@ export async function POST(request: Request) {
           overrideAccess: true,
         })
         if (created?.id) {
-          reservationRecord = { ...reservationRecord, reservationCode: (created as any).reservationCode || reservationCode }
+          reservationRecord.reservationCode =
+            (created as any).reservationCode || reservationCode
         }
       }
     } catch {
-      // In standalone dev mode without DB seeding, the memory lock contract stands
+      // Fallback lock payload
     }
 
     return Response.json({
       ok: true,
       reservation: reservationRecord,
-    }, { status: 201 })
+    })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unable to reserve slot'
-    return Response.json({ error: message }, { status: 500 })
+    const message = error instanceof Error ? error.message : 'Unable to lock slot.'
+    return Response.json({ error: message }, { status: 400 })
   }
 }

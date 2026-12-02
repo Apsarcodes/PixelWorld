@@ -169,22 +169,39 @@ export async function GET(request: Request) {
       return diff > 0 && diff <= sevenDaysMs
     }).length
 
-    // Real city breakdown based on verified revenue & DB city slots
+    // Real city breakdown based on verified revenue & DB inventory slots per city
     const revenueByCity: Record<string, { ads: number; rev: number }> = {}
     for (const p of completedPayments as any[]) {
-      const cityKey = String(p.metadata?.city || 'Mumbai')
+      const cityKey = String(p.metadata?.city || 'Mumbai').toLowerCase().trim()
       if (!revenueByCity[cityKey]) revenueByCity[cityKey] = { ads: 0, rev: 0 }
       revenueByCity[cityKey].ads += 1
       revenueByCity[cityKey].rev += Number(p.amount) || 0
     }
 
+    const slotsByCity: Record<string, { total: number; occupied: number }> = {}
+    for (const s of slotsResult.docs as any[]) {
+      const cityRel = s.city && typeof s.city === 'object' ? s.city : null
+      const slugKey = String(cityRel?.slug || cityRel?.name || '').toLowerCase().trim()
+      if (!slugKey) continue
+      if (!slotsByCity[slugKey]) slotsByCity[slugKey] = { total: 0, occupied: 0 }
+      slotsByCity[slugKey].total += 1
+      if (s.status === 'occupied') slotsByCity[slugKey].occupied += 1
+    }
+
     const cityPerformance = citiesResult.docs.map((c: any) => {
-      const cityStats = revenueByCity[c.name] || { ads: c.occupiedSpaces || 0, rev: 0 }
+      const slugKey = String(c.slug || c.name || '').toLowerCase().trim()
+      const cityRev = revenueByCity[slugKey] || revenueByCity[String(c.name || '').toLowerCase()] || { ads: 0, rev: 0 }
+      const slotInfo = slotsByCity[slugKey] || { total: c.totalSpaces || 0, occupied: c.occupiedSpaces || 0 }
+      const total = slotInfo.total || 0
+      const occupied = Math.max(slotInfo.occupied, cityRev.ads)
+      const occ = total > 0 ? Math.round((occupied / total) * 100) : 0
       return {
         city: c.name,
-        ads: cityStats.ads,
-        rev: `₹${cityStats.rev.toLocaleString('en-IN')}`,
-        occ: c.occupancyRate || 0,
+        slug: c.slug,
+        totalSpaces: total,
+        ads: occupied,
+        rev: `₹${cityRev.rev.toLocaleString('en-IN')}`,
+        occ,
       }
     })
 

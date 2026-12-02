@@ -5,7 +5,6 @@ import type { CanvasTile } from '@/types/pixelworld'
 function generateAvailableGrid(city: string): CanvasTile[] {
   const slots: CanvasTile[] = []
   let id = 1
-  // Structured standard layout of Small (100x100), Medium (200x200), and Large (400x200) formats
   const configs: Array<{ w: number; h: number; size: 'small' | 'medium' | 'large'; price: number }> = [
     { w: 200, h: 200, size: 'medium', price: 150 },
     { w: 400, h: 200, size: 'large', price: 300 },
@@ -45,17 +44,18 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url)
-    const city = searchParams.get('city') || 'Mumbai'
+    const rawCity = (searchParams.get('city') || 'Mumbai').trim()
+    const normalizedCity = rawCity.toLowerCase().replace(/\s+ncr$/i, '').trim()
+    const cityLabel = rawCity.charAt(0).toUpperCase() + rawCity.slice(1)
     const category = searchParams.get('category') || 'All'
     const statusFilter = searchParams.get('status') || 'all'
 
-    let tiles: CanvasTile[] = generateAvailableGrid(city)
+    let tiles: CanvasTile[] = generateAvailableGrid(cityLabel)
 
     try {
       const payload = await getPayloadClient()
 
-      // 1. Fetch real inventory slots & live published campaigns
-      const [dbSlots, liveCampaigns] = await Promise.all([
+      const [dbSlots, liveCampaigns, verifiedPayments] = await Promise.all([
         payload.find({
           collection: 'inventory-slots' as any,
           limit: 200,
@@ -67,12 +67,42 @@ export async function GET(request: Request) {
           limit: 50,
           depth: 1,
         }),
+        payload.find({
+          collection: 'payments' as any,
+          where: { status: { equals: 'success' } },
+          limit: 100,
+          overrideAccess: true,
+        }),
       ])
 
-      // 2. Fetch real tracked impression & click counts from audit-logs
+      // Map campaignId -> city from verified payments
+      const campaignCityMap: Record<string, string> = {}
+      for (const p of verifiedPayments.docs as any[]) {
+        const cid = p.campaign && typeof p.campaign === 'object' ? p.campaign.id : p.campaign
+        const pCity = p.metadata?.city
+        if (cid && pCity) {
+          campaignCityMap[String(cid)] = String(pCity).toLowerCase().replace(/\s+ncr$/i, '').trim()
+        }
+      }
+
+      // Filter DB inventory slots matching the requested city
+      const cityPrefix = normalizedCity.slice(0, 3).toUpperCase()
+      const citySlots = (dbSlots.docs as any[]).filter((doc) => {
+        const cityObj = doc.city && typeof doc.city === 'object' ? doc.city : null
+        const docSlug = String(cityObj?.slug || '').toLowerCase()
+        const docName = String(cityObj?.name || '').toLowerCase()
+        if (docSlug && (docSlug === normalizedCity || docSlug.includes(normalizedCity))) return true
+        if (docName && (docName === normalizedCity || docName.includes(normalizedCity))) return true
+        if (typeof doc.slotIdentifier === 'string' && doc.slotIdentifier.toUpperCase().startsWith(`${cityPrefix}-`)) {
+          return true
+        }
+        return false
+      })
+
+      // Collect tracked campaign IDs for analytics aggregation
       const campaignStats: Record<string, { views: number; clicks: number }> = {}
       const allTrackedCampaignIds = new Set<string>()
-      for (const slot of dbSlots.docs as any[]) {
+      for (const slot of citySlots) {
         const cid =
           slot.activeCampaign && typeof slot.activeCampaign === 'object'
             ? slot.activeCampaign.id
@@ -110,8 +140,8 @@ export async function GET(request: Request) {
         }
       }
 
-      if (dbSlots.docs.length > 0) {
-        tiles = dbSlots.docs.map((doc: any, index: number) => {
+      if (citySlots.length > 0) {
+        tiles = citySlots.map((doc: any, index: number) => {
           const campaign =
             doc.activeCampaign && typeof doc.activeCampaign === 'object' ? doc.activeCampaign : null
           const isRealPublishedAd = campaign && campaign._status === 'published'
@@ -123,8 +153,8 @@ export async function GET(request: Request) {
             campaignId: isRealPublishedAd ? campId : undefined,
             x: doc.x ?? (index % 10) * 260 + 80,
             y: doc.y ?? Math.floor(index / 10) * 220 + 80,
-            w: doc.width ?? 180,
-            h: doc.height ?? 160,
+            w: doc.width ?? 200,
+            h: doc.height ?? 200,
             type: isRealPublishedAd ? ('ad' as const) : ('available' as const),
             brand: isRealPublishedAd ? campaign.brandName || campaign.name : undefined,
             tagline: isRealPublishedAd ? campaign.description || campaign.callToAction : undefined,
@@ -135,7 +165,7 @@ export async function GET(request: Request) {
             clicks: isRealPublishedAd ? String(realCounts?.clicks ?? Number(doc.clicks || 0)) : '0',
             category: doc.category || 'General',
             adTitle: isRealPublishedAd ? campaign.headline || campaign.name : undefined,
-            location: `${city}, India`,
+            location: `${cityLabel}, India`,
             phone: doc.phone,
             website: doc.website,
             price: doc.basePriceDaily || 150,
@@ -144,8 +174,15 @@ export async function GET(request: Request) {
         })
       }
 
-      if (liveCampaigns.docs.length > 0) {
-        liveCampaigns.docs.forEach((campaign: any, idx: number) => {
+      // Overlay live campaigns matching this city (or unlinked to any specific city)
+      const cityCampaigns = (liveCampaigns.docs as any[]).filter((campaign) => {
+        const mappedCity = campaignCityMap[String(campaign.id)]
+        if (!mappedCity) return false
+        return mappedCity === normalizedCity || mappedCity.includes(normalizedCity)
+      })
+
+      if (cityCampaigns.length > 0) {
+        cityCampaigns.forEach((campaign: any, idx: number) => {
           const alreadyPlaced = tiles.some((t) => String(t.campaignId) === String(campaign.id))
           if (!alreadyPlaced && tiles[idx]) {
             const counts = campaignStats[String(campaign.id)] || { views: 0, clicks: 0 }
@@ -170,7 +207,6 @@ export async function GET(request: Request) {
       // Keep clean available grid
     }
 
-    // Apply category filter
     let filtered = tiles
     if (category !== 'All') {
       filtered = filtered.filter(
@@ -178,7 +214,6 @@ export async function GET(request: Request) {
       )
     }
 
-    // Apply status filter
     if (statusFilter === 'available') {
       filtered = filtered.filter((t) => t.type === 'available')
     } else if (statusFilter === 'active' || statusFilter === 'ad') {
@@ -187,7 +222,7 @@ export async function GET(request: Request) {
 
     return Response.json({
       ok: true,
-      city,
+      city: cityLabel,
       tiles: filtered,
       total: filtered.length,
       adCount: filtered.filter((t) => t.type === 'ad').length,
