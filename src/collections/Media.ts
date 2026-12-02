@@ -1,4 +1,9 @@
-import type { Access, CollectionBeforeValidateHook, CollectionConfig } from 'payload'
+import type {
+  Access,
+  CollectionBeforeChangeHook,
+  CollectionBeforeValidateHook,
+  CollectionConfig,
+} from 'payload'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -10,6 +15,7 @@ import {
   isPayloadAdmin,
   organizationScopedAccess,
 } from '@/access/organization-access'
+import { uploadToR2 } from '@/lib/storage/r2'
 
 // In serverless environments (Vercel, AWS Lambda), write uploads to OS temp directory
 export const getUploadDir = () => {
@@ -60,6 +66,26 @@ const mediaReadAccess: Access = async (args) => {
   return organizationScopedAccess(args)
 }
 
+const persistExternalMedia: CollectionBeforeChangeHook = async ({ data, req }) => {
+  if (!req.file?.data || (data as any)?.externalURL) {
+    return data
+  }
+
+  const buffer = Buffer.isBuffer(req.file.data)
+    ? req.file.data
+    : Buffer.from(req.file.data as Uint8Array)
+  const mimeType = req.file.mimetype || 'application/octet-stream'
+  const filename = req.file.name || `upload-${Date.now()}`
+
+  const r2Url = await uploadToR2({ buffer, filename, mimeType }).catch(() => null)
+  const externalURL = r2Url || `data:${mimeType};base64,${buffer.toString('base64')}`
+
+  return {
+    ...data,
+    externalURL,
+  }
+}
+
 export const Media: CollectionConfig = {
   slug: 'media',
   access: {
@@ -80,6 +106,7 @@ export const Media: CollectionConfig = {
       },
       assignMediaOwnership,
     ],
+    beforeChange: [persistExternalMedia],
     afterRead: [
       ({ doc }) => {
         if (doc && (doc as any).externalURL) {
@@ -138,6 +165,7 @@ export const Media: CollectionConfig = {
     createTagField({ relationTo: 'tags' }),
   ],
   upload: {
+    adapter: 'cloudflare-r2',
     disableLocalStorage: true,
     staticDir: uploadDir,
     mimeTypes: [
