@@ -24,13 +24,52 @@ export async function GET(request: Request) {
 
     const payload = await getPayloadClient()
 
-    // 1. Total users & user list
-    const usersResult = await payload.find({
-      collection: 'users',
-      limit: 50,
-      overrideAccess: true,
-      sort: '-createdAt',
-    })
+    const [
+      usersResult,
+      allCampaigns,
+      paymentsResult,
+      slotsResult,
+      citiesResult,
+      analyticsLogs,
+      recentAuditResult,
+    ] = await Promise.all([
+      payload.find({ collection: 'users', limit: 100, overrideAccess: true, sort: '-createdAt' }),
+      payload.find({
+        collection: 'campaigns',
+        draft: true,
+        limit: 100,
+        overrideAccess: true,
+        depth: 1,
+        sort: '-createdAt',
+      }),
+      payload.find({
+        collection: 'payments' as any,
+        limit: 100,
+        overrideAccess: true,
+        depth: 1,
+        sort: '-createdAt',
+      }),
+      payload.find({ collection: 'inventory-slots' as any, limit: 200, overrideAccess: true }),
+      payload.find({ collection: 'cities' as any, limit: 20, overrideAccess: true }),
+      payload.find({
+        collection: 'audit-logs' as any,
+        where: {
+          or: [
+            { action: { equals: 'campaign.impression' } },
+            { action: { equals: 'campaign.click' } },
+          ],
+        },
+        limit: 5000,
+        overrideAccess: true,
+      }),
+      payload.find({
+        collection: 'audit-logs' as any,
+        limit: 30,
+        sort: '-createdAt',
+        overrideAccess: true,
+      }),
+    ])
+
     const totalUsers = usersResult.totalDocs || 0
     const serializedUsers = usersResult.docs.map((u: any) => ({
       id: u.id,
@@ -42,39 +81,45 @@ export async function GET(request: Request) {
       createdAt: u.createdAt,
     }))
 
-    // 2. Campaigns
-    const allCampaigns = await payload.find({
-      collection: 'campaigns',
-      limit: 100,
-      overrideAccess: true,
-      depth: 1,
-      sort: '-createdAt',
-    })
     const totalCampaigns = allCampaigns.totalDocs || 0
-    const activeCampaigns = allCampaigns.docs.filter((c: any) => c.status === 'published').length
-    const pendingReviews = allCampaigns.docs.filter((c: any) => c.status === 'draft').length
+    const activeCampaigns = allCampaigns.docs.filter((c: any) => c._status === 'published').length
+    const pendingReviews = allCampaigns.docs.filter((c: any) => c._status !== 'published').length
+
+    // Real impressions and clicks per campaign
+    const campaignAnalyticsMap: Record<string, { impressions: number; clicks: number }> = {}
+    let totalImpressions = 0
+    let totalClicks = 0
+    for (const doc of analyticsLogs.docs as any[]) {
+      const cid = String(doc.resourceId)
+      if (!campaignAnalyticsMap[cid]) campaignAnalyticsMap[cid] = { impressions: 0, clicks: 0 }
+      if (doc.action === 'campaign.click') {
+        campaignAnalyticsMap[cid].clicks += 1
+        totalClicks += 1
+      } else {
+        campaignAnalyticsMap[cid].impressions += 1
+        totalImpressions += 1
+      }
+    }
+    const avgCtr =
+      totalImpressions > 0 ? `${((totalClicks / totalImpressions) * 100).toFixed(1)}%` : '0.0%'
+
     const serializedCampaigns = allCampaigns.docs.map((c: any) => ({
       id: c.id,
       name: c.name || `Campaign #${c.id}`,
       brandName: c.brandName || '',
-      city: c.city || 'Chennai',
-      status: c.status || 'draft',
+      city: c.city || 'Mumbai',
+      status: c._status || 'draft',
       width: c.width || 100,
       height: c.height || 100,
       totalAmount: c.totalAmount || 0,
       startsAt: c.startsAt,
       endsAt: c.endsAt,
       createdAt: c.createdAt,
+      impressions: campaignAnalyticsMap[String(c.id)]?.impressions || 0,
+      clicks: campaignAnalyticsMap[String(c.id)]?.clicks || 0,
       creativeUrl: c.creative?.url || c.creative?.externalURL || null,
     }))
 
-    // 3. Payments and Revenue
-    const paymentsResult = await payload.find({
-      collection: 'payments' as any,
-      limit: 100,
-      overrideAccess: true,
-      sort: '-createdAt',
-    })
     const completedPayments = paymentsResult.docs.filter(
       (p: any) => p.status === 'completed' || p.status === 'success',
     )
@@ -82,78 +127,103 @@ export async function GET(request: Request) {
       (sum: number, p: any) => sum + (Number(p.amount) || 0),
       0,
     )
+    const pendingVerificationCount = paymentsResult.docs.filter(
+      (p: any) => p.status === 'pending',
+    ).length
     const failedPayments = paymentsResult.docs.filter((p: any) => p.status === 'failed').length
-    const serializedPayments = paymentsResult.docs.map((p: any) => ({
-      id: p.id,
-      amount: p.amount || 0,
-      status: p.status || 'pending',
-      upiId: p.upiId || p.paymentId || 'UPI-DIRECT',
-      invoiceNumber: p.invoiceNumber || `INV-2026-${String(100000 + Number(p.id || 1)).slice(-6)}`,
-      createdAt: p.createdAt,
-    }))
 
-    // 4. Inventory Slots & Occupancy (strictly tied to real published campaigns)
-    const slotsResult = await payload.find({
-      collection: 'inventory-slots' as any,
-      limit: 200,
-      overrideAccess: true,
+    const serializedPayments = paymentsResult.docs.map((p: any) => {
+      const meta = (p.metadata || {}) as Record<string, any>
+      const userObj = p.user && typeof p.user === 'object' ? p.user : null
+      const campObj = p.campaign && typeof p.campaign === 'object' ? p.campaign : null
+      return {
+        id: p.id,
+        paymentId: p.paymentId,
+        amount: Number(p.amount) || 0,
+        status: p.status || 'pending',
+        verificationStatus: meta.verificationStatus || p.status || 'pending',
+        utr: p.transactionHash || meta.utr || '',
+        upiId: p.transactionHash || p.upiId || p.paymentId || 'UPI-DIRECT',
+        userEmail: userObj?.email || meta.customerEmail || '',
+        campaignId: campObj?.id || p.campaign || null,
+        campaignName: campObj?.name || meta.campaignName || `Order ${meta.orderId || p.id}`,
+        city: meta.city || 'Mumbai',
+        invoiceNumber:
+          p.status === 'success'
+            ? p.invoiceNumber || `INV-2026-${String(100000 + Number(p.id || 1)).slice(-6)}`
+            : 'Pending Approval',
+        createdAt: p.createdAt,
+      }
     })
+
     const totalSlots = slotsResult.totalDocs || 0
     const occupiedSlots = activeCampaigns
     const occupancyRate = totalSlots > 0 ? Math.round((occupiedSlots / totalSlots) * 100) : 0
 
-    // Background cleanup of any orphan prototype seed slots
-    for (const slot of slotsResult.docs) {
-      if ((slot as any).status === 'occupied' && !(slot as any).activeCampaign) {
-        payload.update({
-          collection: 'inventory-slots' as any,
-          id: slot.id,
-          overrideAccess: true,
-          data: {
-            status: 'available',
-            brandName: null,
-            tagline: null,
-          },
-        }).catch(() => {})
-      }
+    // Real expiring campaigns within 7 days
+    const now = Date.now()
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000
+    const expiringThisWeek = allCampaigns.docs.filter((c: any) => {
+      if (c._status !== 'published' || !c.endsAt) return false
+      const diff = new Date(c.endsAt).getTime() - now
+      return diff > 0 && diff <= sevenDaysMs
+    }).length
+
+    // Real city breakdown based on verified revenue & DB city slots
+    const revenueByCity: Record<string, { ads: number; rev: number }> = {}
+    for (const p of completedPayments as any[]) {
+      const cityKey = String(p.metadata?.city || 'Mumbai')
+      if (!revenueByCity[cityKey]) revenueByCity[cityKey] = { ads: 0, rev: 0 }
+      revenueByCity[cityKey].ads += 1
+      revenueByCity[cityKey].rev += Number(p.amount) || 0
     }
 
-    // 5. Cities Breakdown
-    const citiesResult = await payload.find({
-      collection: 'cities' as any,
-      limit: 20,
-      overrideAccess: true,
+    const cityPerformance = citiesResult.docs.map((c: any) => {
+      const cityStats = revenueByCity[c.name] || { ads: c.occupiedSpaces || 0, rev: 0 }
+      return {
+        city: c.name,
+        ads: cityStats.ads,
+        rev: `₹${cityStats.rev.toLocaleString('en-IN')}`,
+        occ: c.occupancyRate || 0,
+      }
     })
-    const cityPerformance = citiesResult.docs.map((c: any) => ({
-      city: c.name,
-      ads: c.occupiedSpaces || 0,
-      rev: `₹${((c.occupiedSpaces || 0) * 150).toLocaleString('en-IN')}`,
-      occ: c.occupancyRate || 0,
+
+    const auditLogs = recentAuditResult.docs.map((log: any) => ({
+      id: log.id,
+      action: log.action,
+      actorEmail: log.actorEmail || log.actorId || 'system',
+      resourceType: log.resourceType,
+      resourceId: log.resourceId,
+      status: log.status,
+      createdAt: log.createdAt,
     }))
 
     return Response.json({
       ok: true,
+      updatedAt: new Date().toISOString(),
       stats: {
         totalUsers,
         activeAdvertisers: totalUsers,
         totalCampaigns,
         activeCampaigns,
         pendingReviews,
-        expiringThisWeek: 0,
+        pendingVerificationCount,
+        expiringThisWeek,
         occupancyRate: `${occupancyRate}%`,
         monthlyRevenue: `₹${totalRevenue.toLocaleString('en-IN')}`,
         failedPayments,
-        cityPerformance:
-          cityPerformance.length > 0
-            ? cityPerformance
-            : [{ city: 'Chennai', ads: activeCampaigns, rev: `₹${totalRevenue}`, occ: occupancyRate }],
+        totalImpressions,
+        totalClicks,
+        avgCtr,
+        cityPerformance,
       },
       users: serializedUsers,
       campaigns: serializedCampaigns,
       payments: serializedPayments,
+      auditLogs,
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to fetch admin stats'
+    const message = error instanceof Error ? error.message : 'Failed to load admin statistics'
     return Response.json({ error: message }, { status: 500 })
   }
 }

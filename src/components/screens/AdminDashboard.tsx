@@ -62,15 +62,33 @@ interface AdminCampaign {
   startsAt: string
   endsAt: string
   createdAt: string
+  impressions?: number
+  clicks?: number
   creativeUrl?: string | null
 }
 
 interface AdminPayment {
   id: string | number
+  paymentId?: string
   amount: number
   status: string
+  verificationStatus?: string
+  utr?: string
   upiId: string
+  userEmail?: string
+  campaignName?: string
+  city?: string
   invoiceNumber: string
+  createdAt: string
+}
+
+interface AdminAuditLog {
+  id: string | number
+  action: string
+  actorEmail: string
+  resourceType: string
+  resourceId: string
+  status: string
   createdAt: string
 }
 
@@ -82,10 +100,14 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
     totalCampaigns: number
     activeCampaigns: number
     pendingReviews: number
+    pendingVerificationCount: number
     expiringThisWeek: number
     occupancyRate: string
     monthlyRevenue: string
     failedPayments: number
+    totalImpressions: number
+    totalClicks: number
+    avgCtr: string
     cityPerformance: Array<{ city: string; ads: number; rev: string; occ: number }>
   }>({
     totalUsers: 0,
@@ -93,16 +115,23 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
     totalCampaigns: 0,
     activeCampaigns: 0,
     pendingReviews: 0,
+    pendingVerificationCount: 0,
     expiringThisWeek: 0,
     occupancyRate: '0%',
     monthlyRevenue: '₹0',
     failedPayments: 0,
+    totalImpressions: 0,
+    totalClicks: 0,
+    avgCtr: '0.0%',
     cityPerformance: [],
   })
   const [users, setUsers] = useState<AdminUser[]>([])
   const [campaigns, setCampaigns] = useState<AdminCampaign[]>([])
   const [payments, setPayments] = useState<AdminPayment[]>([])
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([])
   const [loading, setLoading] = useState(true)
+  const [verifyingId, setVerifyingId] = useState<string | number | null>(null)
+  const [verifyNotice, setVerifyNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('')
@@ -147,10 +176,11 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
     }
   }
 
-  const fetchStats = () => {
-    setLoading(true)
+  const fetchStats = (silent = false) => {
+    if (!silent) setLoading(true)
     fetch('/api/admin/stats', {
       credentials: 'include',
+      cache: 'no-store',
       headers: previewAuthorizationHeaders(),
     })
       .then((res) => (res.ok ? res.json() : null))
@@ -167,13 +197,47 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
         if (data?.payments) {
           setPayments(data.payments)
         }
+        if (data?.auditLogs) {
+          setAuditLogs(data.auditLogs)
+        }
       })
       .catch(() => {})
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (!silent) setLoading(false)
+      })
+  }
+
+  const handleVerifyPayment = async (payment: AdminPayment, decision: 'approve' | 'reject') => {
+    setVerifyingId(payment.id)
+    setVerifyNotice(null)
+    try {
+      const res = await fetch('/api/admin/payments/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...previewAuthorizationHeaders(),
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          paymentId: payment.paymentId || payment.id,
+          decision,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Verification failed')
+      setVerifyNotice({ type: 'success', text: data.message })
+      fetchStats(true)
+    } catch (err: any) {
+      setVerifyNotice({ type: 'error', text: err.message || 'Unable to update payment status' })
+    } finally {
+      setVerifyingId(null)
+    }
   }
 
   useEffect(() => {
-    fetchStats()
+    fetchStats(false)
+    const interval = setInterval(() => fetchStats(true), 15000)
+    return () => clearInterval(interval)
   }, [])
 
   const adminNav = [
@@ -196,7 +260,12 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
       action: () => onNavigate('admin-mod'),
       badge: stats.pendingReviews > 0 ? stats.pendingReviews.toString() : undefined,
     },
-    { id: 'payments', icon: CreditCard, label: 'Payments & Billing' },
+    {
+      id: 'payments',
+      icon: CreditCard,
+      label: 'Payments & Billing',
+      badge: stats.pendingVerificationCount > 0 ? String(stats.pendingVerificationCount) : undefined,
+    },
     { id: 'pricing', icon: DollarSign, label: 'Pricing Tiers' },
     { id: 'analytics', icon: Activity, label: 'Analytics' },
     { id: 'audit', icon: BookOpen, label: 'Audit Logs' },
@@ -376,7 +445,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
           </div>
           <div className="flex items-center gap-3">
             <button
-              onClick={fetchStats}
+              onClick={() => fetchStats(false)}
               title="Refresh Real-time Data"
               className="p-2 rounded-xl bg-black/5 hover:bg-black/8 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
             >
@@ -408,7 +477,23 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
               {/* VIEW: OVERVIEW */}
               {activePage === 'overview' && (
                 <>
-                  <div className="grid grid-cols-4 gap-4 mb-8">
+                  {stats.pendingVerificationCount > 0 && (
+                    <div className="mb-6 rounded-2xl border border-amber-400/40 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <Clock size={18} className="text-amber-600 shrink-0" />
+                        <div className="text-xs sm:text-sm font-['Outfit'] text-amber-950">
+                          <strong>{stats.pendingVerificationCount} UPI payment{stats.pendingVerificationCount > 1 ? 's' : ''}</strong> awaiting bank UTR verification before ad activation.
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setActivePage('payments')}
+                        className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-['Outfit'] font-bold cursor-pointer shrink-0"
+                      >
+                        Review Pending UTRs →
+                      </button>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
                     {metrics.map((m) => (
                       <div key={m.label} className="rounded-2xl border border-black/5 bg-[#F0F2F9] p-5">
                         <div className="flex items-center justify-between mb-3">
@@ -804,53 +889,93 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                     )
                   })()}
 
+                  {verifyNotice && (
+                    <div
+                      className={`p-3.5 rounded-xl text-xs font-['Outfit'] font-semibold border ${
+                        verifyNotice.type === 'success'
+                          ? 'bg-green-50 text-green-800 border-green-200'
+                          : 'bg-red-50 text-red-700 border-red-200'
+                      }`}
+                    >
+                      {verifyNotice.text}
+                    </div>
+                  )}
+
                   <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] overflow-hidden">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-black/5 bg-black/2 text-xs font-['JetBrains_Mono'] text-muted-foreground uppercase">
-                          <th className="py-3.5 px-6">Tax Invoice #</th>
-                          <th className="py-3.5 px-6">Gateway / UPI Ref</th>
+                          <th className="py-3.5 px-6">Campaign / User</th>
+                          <th className="py-3.5 px-6">12-Digit UTR / Ref</th>
+                          <th className="py-3.5 px-6">Invoice #</th>
                           <th className="py-3.5 px-6">Amount</th>
                           <th className="py-3.5 px-6">Status</th>
-                          <th className="py-3.5 px-6">Settlement Date</th>
-                          <th className="py-3.5 px-6 text-right">Refund Action</th>
+                          <th className="py-3.5 px-6">Date</th>
+                          <th className="py-3.5 px-6 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-black/5 text-sm font-['Outfit']">
                         {payments.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="py-12 text-center text-muted-foreground">
+                            <td colSpan={7} className="py-12 text-center text-muted-foreground">
                               No payment transactions recorded yet.
                             </td>
                           </tr>
                         ) : (
                           payments.map((p) => (
                             <tr key={p.id} className="hover:bg-black/2 transition-colors">
-                              <td className="py-4 px-6 font-['JetBrains_Mono'] font-bold text-[#6C5FE6]">
-                                {p.invoiceNumber}
+                              <td className="py-4 px-6">
+                                <div className="font-semibold text-foreground">{p.campaignName || 'Ad Booking'}</div>
+                                <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">
+                                  {p.userEmail || 'Advertiser'}
+                                </div>
                               </td>
-                              <td className="py-4 px-6 text-xs text-muted-foreground font-['JetBrains_Mono']">
-                                {p.upiId}
+                              <td className="py-4 px-6 text-xs text-foreground font-['JetBrains_Mono'] font-semibold">
+                                {p.utr || p.upiId}
+                              </td>
+                              <td className="py-4 px-6 font-['JetBrains_Mono'] text-xs font-bold text-[#6C5FE6]">
+                                {p.invoiceNumber}
                               </td>
                               <td className="py-4 px-6 font-['JetBrains_Mono'] font-bold text-foreground">
                                 ₹{p.amount.toLocaleString('en-IN')}
                               </td>
                               <td className="py-4 px-6">
-                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold font-['Outfit'] ${
-                                  p.status === 'completed' || p.status === 'success'
-                                    ? 'bg-[#00A882]/15 text-[#00A882]'
-                                    : p.status === 'refunded'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-[#E03E4D]/15 text-[#E03E4D]'
-                                }`}>
-                                  {p.status}
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold font-['Outfit'] ${
+                                    p.status === 'completed' || p.status === 'success'
+                                      ? 'bg-[#00A882]/15 text-[#00A882]'
+                                      : p.status === 'pending'
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : p.status === 'refunded'
+                                          ? 'bg-slate-200 text-slate-700'
+                                          : 'bg-[#E03E4D]/15 text-[#E03E4D]'
+                                  }`}
+                                >
+                                  {p.status === 'pending' ? 'pending verification' : p.status}
                                 </span>
                               </td>
                               <td className="py-4 px-6 text-xs text-muted-foreground font-['JetBrains_Mono']">
                                 {p.createdAt ? new Date(p.createdAt).toLocaleDateString('en-IN') : 'Recent'}
                               </td>
                               <td className="py-4 px-6 text-right">
-                                {p.status === 'completed' || p.status === 'success' ? (
+                                {p.status === 'pending' ? (
+                                  <div className="inline-flex items-center gap-2">
+                                    <button
+                                      onClick={() => handleVerifyPayment(p, 'approve')}
+                                      disabled={verifyingId === p.id}
+                                      className="px-3 py-1 bg-[#00A882] hover:bg-[#009472] text-white rounded-lg text-xs font-semibold font-['Outfit'] transition-colors cursor-pointer disabled:opacity-50"
+                                    >
+                                      {verifyingId === p.id ? 'Processing...' : 'Verify & Activate'}
+                                    </button>
+                                    <button
+                                      onClick={() => handleVerifyPayment(p, 'reject')}
+                                      disabled={verifyingId === p.id}
+                                      className="px-3 py-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg text-xs font-semibold font-['Outfit'] transition-colors cursor-pointer disabled:opacity-50"
+                                    >
+                                      Reject
+                                    </button>
+                                  </div>
+                                ) : p.status === 'completed' || p.status === 'success' ? (
                                   <button
                                     onClick={() => {
                                       setSelectedPaymentForRefund(p)
@@ -1023,35 +1148,79 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
               {/* VIEW: ANALYTICS */}
               {activePage === 'analytics' && (
                 <div className="space-y-6">
-                  <div className="grid grid-cols-4 gap-4">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] p-5">
                       <div className="text-xs font-['JetBrains_Mono'] text-muted-foreground mb-1">Canvas Impressions</div>
                       <div className="text-2xl font-['Outfit'] font-black text-foreground">
-                        {(stats.activeCampaigns * 480).toLocaleString()}
+                        {stats.totalImpressions.toLocaleString('en-IN')}
                       </div>
-                      <div className="text-xs text-[#00A882] mt-1 font-['Inter']">Real live impressions</div>
+                      <div className="text-xs text-[#00A882] mt-1 font-['Inter']">Real-time tracked views</div>
                     </div>
                     <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] p-5">
-                      <div className="text-xs font-['JetBrains_Mono'] text-muted-foreground mb-1">Interactions & Clicks</div>
+                      <div className="text-xs font-['JetBrains_Mono'] text-muted-foreground mb-1">Interactions &amp; Clicks</div>
                       <div className="text-2xl font-['Outfit'] font-black text-foreground">
-                        {(stats.activeCampaigns * 32).toLocaleString()}
+                        {stats.totalClicks.toLocaleString('en-IN')}
                       </div>
-                      <div className="text-xs text-[#6C5FE6] mt-1 font-['Inter']">Canvas link directs</div>
+                      <div className="text-xs text-[#6C5FE6] mt-1 font-['Inter']">Tracked tile &amp; CTA clicks</div>
                     </div>
                     <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] p-5">
                       <div className="text-xs font-['JetBrains_Mono'] text-muted-foreground mb-1">Average CTR</div>
                       <div className="text-2xl font-['Outfit'] font-black text-[#00A882]">
-                        {stats.activeCampaigns > 0 ? '6.7%' : '0%'}
+                        {stats.avgCtr}
                       </div>
-                      <div className="text-xs text-muted-foreground mt-1 font-['Inter']">High intent engagement</div>
+                      <div className="text-xs text-muted-foreground mt-1 font-['Inter']">Calculated from live events</div>
                     </div>
                     <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] p-5">
                       <div className="text-xs font-['JetBrains_Mono'] text-muted-foreground mb-1">Settled Gross</div>
                       <div className="text-2xl font-['Outfit'] font-black text-[#EC4899]">
                         {stats.monthlyRevenue}
                       </div>
-                      <div className="text-xs text-[#00A882] mt-1 font-['Inter']">100% UPI Reconciliation</div>
+                      <div className="text-xs text-[#00A882] mt-1 font-['Inter']">Verified UPI Settlements</div>
                     </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] p-6">
+                    <h3 className="font-['Outfit'] font-bold text-base text-foreground mb-4">
+                      Real-Time Performance by Campaign
+                    </h3>
+                    {campaigns.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-muted-foreground">
+                        No campaign analytics recorded yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {campaigns.map((c) => {
+                          const imps = c.impressions || 0
+                          const clks = c.clicks || 0
+                          const ctr = imps > 0 ? ((clks / imps) * 100).toFixed(1) : '0.0'
+                          return (
+                            <div
+                              key={c.id}
+                              className="flex items-center justify-between py-2.5 px-3 rounded-xl bg-white border border-black/5 text-xs font-['JetBrains_Mono']"
+                            >
+                              <div>
+                                <div className="font-['Outfit'] font-bold text-sm text-foreground">{c.name}</div>
+                                <div className="text-muted-foreground">{c.city} · {c.status}</div>
+                              </div>
+                              <div className="flex items-center gap-6">
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block">Views</span>
+                                  <span className="font-bold text-foreground">{imps.toLocaleString('en-IN')}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block">Clicks</span>
+                                  <span className="font-bold text-[#6C5FE6]">{clks.toLocaleString('en-IN')}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block">CTR</span>
+                                  <span className="font-bold text-[#00A882]">{ctr}%</span>
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1060,25 +1229,28 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
               {activePage === 'audit' && (
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] p-6">
-                    <h3 className="font-['Outfit'] font-bold text-lg text-foreground mb-4">Platform Audit Trail</h3>
-                    <div className="space-y-3">
-                      {[
-                        { event: 'Super-Admin Configuration Verified', user: 'apsarworks@gmail.com', time: 'Active' },
-                        { event: 'Transactional Email Service Initialized', user: 'Resend API Integration', time: 'Active' },
-                        { event: 'Cloudflare R2 Storage Adapter Active', user: 'pixelworld-media bucket', time: 'Active' },
-                        { event: 'Ad Sizes Constraint Active', user: 'Small (100×100), Medium (200×200), Large (400×200)', time: 'Enforced' },
-                      ].map((item, idx) => (
-                        <div key={idx} className="flex items-center justify-between py-3 border-b border-black/4 last:border-0">
-                          <div>
-                            <div className="font-['Outfit'] font-medium text-sm text-foreground">{item.event}</div>
-                            <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">{item.user}</div>
+                    <h3 className="font-['Outfit'] font-bold text-lg text-foreground mb-4">Live Platform Audit Trail</h3>
+                    {auditLogs.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-muted-foreground">
+                        No audit events logged yet. Payment submissions, verifications, and live ad tracking events appear here in real time.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {auditLogs.map((item) => (
+                          <div key={item.id} className="flex items-center justify-between py-3 border-b border-black/4 last:border-0">
+                            <div>
+                              <div className="font-['Outfit'] font-medium text-sm text-foreground">{item.action}</div>
+                              <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">
+                                {item.actorEmail} · {item.resourceType} #{item.resourceId}
+                              </div>
+                            </div>
+                            <span className="text-xs font-['JetBrains_Mono'] px-2 py-0.5 rounded bg-black/5 text-[#00A882] font-semibold">
+                              {new Date(item.createdAt).toLocaleString('en-IN')}
+                            </span>
                           </div>
-                          <span className="text-xs font-['JetBrains_Mono'] px-2 py-0.5 rounded bg-black/5 text-[#00A882] font-semibold">
-                            {item.time}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

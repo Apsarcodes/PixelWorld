@@ -50,11 +50,36 @@ export function CanvasScreen({
   const [isLoadingSlots, setIsLoadingSlots] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
+  const trackedImpressionKeyRef = useRef<string>('')
   const persistedCampaign = campaigns[0] ?? null
 
   const activeCity = selectedCity || 'mumbai'
   const formattedCity =
     activeCity.charAt(0).toUpperCase() + activeCity.slice(1)
+
+  const trackAdClick = useCallback(
+    (tile: CanvasTile, actionLabel: string) => {
+      if (!tile.campaignId) return
+      fetch('/api/analytics/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'click',
+          campaignId: tile.campaignId,
+          slotId: tile.id,
+          city: activeCity,
+          action: actionLabel,
+        }),
+      }).catch(() => {})
+
+      const nextClicks = String((Number.parseInt(String(tile.clicks || '0'), 10) || 0) + 1)
+      setTiles((prev) =>
+        prev.map((t) => (t.id === tile.id ? { ...t, clicks: nextClicks } : t)),
+      )
+      setSelectedAd((prev) => (prev && prev.id === tile.id ? { ...prev, clicks: nextClicks } : prev))
+    },
+    [activeCity],
+  )
 
   useEffect(() => {
     let isMounted = true
@@ -64,7 +89,30 @@ export function CanvasScreen({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (isMounted && data?.tiles && data.tiles.length > 0) {
-          setTiles(data.tiles)
+          const loadedTiles = data.tiles as CanvasTile[]
+          setTiles(loadedTiles)
+
+          const liveCampaignIds = Array.from(
+            new Set(
+              loadedTiles
+                .filter((t) => t.type === 'ad' && t.campaignId !== undefined)
+                .map((t) => String(t.campaignId)),
+            ),
+          )
+          const trackingKey = `${targetCity}:${liveCampaignIds.join(',')}`
+          if (liveCampaignIds.length > 0 && trackedImpressionKeyRef.current !== trackingKey) {
+            trackedImpressionKeyRef.current = trackingKey
+            fetch('/api/analytics/track', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                type: 'impression',
+                campaignIds: liveCampaignIds,
+                city: targetCity,
+                action: 'canvas_render',
+              }),
+            }).catch(() => {})
+          }
         }
       })
       .catch(() => {})
@@ -448,6 +496,7 @@ export function CanvasScreen({
                   if (tile.type === 'ad') {
                     setSelectedAd(tile)
                     setSelectedSpace(null)
+                    trackAdClick(tile, 'tile_open')
                   } else {
                     const isAdmin = user && (user.role === 'admin' || isOwnerEmail(user.email))
                     if (isAdmin) {
@@ -738,7 +787,8 @@ export function CanvasScreen({
               ].map(({ icon: Icon, label, color }) => (
                 <button
                   key={label}
-                  className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-['Outfit'] font-medium transition-all hover:opacity-80 ${color}`}
+                  onClick={() => trackAdClick(selectedAd, label)}
+                  className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-['Outfit'] font-medium transition-all hover:opacity-80 cursor-pointer ${color}`}
                 >
                   <Icon size={14} /> {label}
                 </button>

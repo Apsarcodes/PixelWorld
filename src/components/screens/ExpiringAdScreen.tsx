@@ -1,8 +1,10 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2 } from 'lucide-react'
 import type { Screen, StoredCampaign } from '@/types/pixelworld'
 import { PrimaryBtn, GhostBtn } from '@/components/common/UIComponents'
 import { CreativeImage } from '@/components/common/CreativeImage'
+import { calculateDynamicPrice } from '@/lib/pricing'
+import { previewAuthorizationHeaders } from '@/lib/session'
 
 export function ExpiringAdScreen({
   onNavigate,
@@ -16,6 +18,33 @@ export function ExpiringAdScreen({
     const diffDays = Math.ceil((new Date(c.endsAt).getTime() - Date.now()) / 86400000)
     return diffDays > 0 && diffDays <= 7
   })
+
+  const [metrics, setMetrics] = useState<{ impressions: number; clicks: number; ctr: number }>({
+    impressions: 0,
+    clicks: 0,
+    ctr: 0,
+  })
+
+  useEffect(() => {
+    if (!expiringCampaign?.id) return
+    fetch('/api/analytics', {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: previewAuthorizationHeaders(),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const stats = data?.byCampaign?.[String(expiringCampaign.id)]
+        if (stats) {
+          setMetrics({
+            impressions: Number(stats.impressions) || 0,
+            clicks: Number(stats.clicks) || 0,
+            ctr: Number(stats.ctr) || 0,
+          })
+        }
+      })
+      .catch(() => {})
+  }, [expiringCampaign?.id])
 
   if (!expiringCampaign) {
     return (
@@ -50,6 +79,18 @@ export function ExpiringAdScreen({
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+  })
+
+  const renewalPrice = calculateDynamicPrice({
+    city: expiringCampaign.city || 'Mumbai',
+    sizeCategory:
+      expiringCampaign.sizeCategory ||
+      (expiringCampaign.width <= 100
+        ? 'small'
+        : expiringCampaign.width >= 400
+          ? 'large'
+          : 'medium'),
+    durationDays: 30,
   })
 
   return (
@@ -97,9 +138,9 @@ export function ExpiringAdScreen({
 
             <div className="grid grid-cols-3 gap-4">
               {[
-                { label: 'Total Views', value: '12.4K', color: '#6C5FE6' },
-                { label: 'Interactions', value: '840', color: '#00A882' },
-                { label: 'CTA Clicks', value: '310', color: '#EC4899' },
+                { label: 'Total Views', value: metrics.impressions.toLocaleString('en-IN'), color: '#6C5FE6' },
+                { label: 'Interactions', value: metrics.clicks.toLocaleString('en-IN'), color: '#00A882' },
+                { label: 'CTR', value: `${metrics.ctr.toFixed(1)}%`, color: '#EC4899' },
               ].map((s) => (
                 <div
                   key={s.label}
@@ -118,7 +159,7 @@ export function ExpiringAdScreen({
 
           <div className="flex gap-4">
             <PrimaryBtn className="flex-1 justify-center" onClick={() => onNavigate('checkout')}>
-              Renew for 30 Days — ₹999 <ArrowRight size={16} />
+              Renew for 30 Days — ₹{renewalPrice.totalAmount.toLocaleString('en-IN')} <ArrowRight size={16} />
             </PrimaryBtn>
             <GhostBtn className="flex-1 justify-center" onClick={() => onNavigate('dashboard')}>
               Let It Expire

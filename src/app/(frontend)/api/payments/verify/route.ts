@@ -38,6 +38,12 @@ export async function GET(request: Request) {
         if (doc.status === 'success' || doc.status === 'completed') {
           return Response.json({ status: 'success', verification: doc })
         }
+        if (doc.status === 'failed') {
+          return Response.json({ status: 'failed', verification: doc })
+        }
+        if (doc.metadata?.verificationStatus === 'pending_verification') {
+          return Response.json({ status: 'pending_verification', verification: doc })
+        }
       }
     } catch {
       // Continue to provider check

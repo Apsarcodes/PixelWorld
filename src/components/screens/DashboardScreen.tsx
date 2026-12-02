@@ -1,5 +1,6 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState, useCallback } from 'react'
 import { isOwnerEmail } from '@/constants/auth'
+import { previewAuthorizationHeaders } from '@/lib/session'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -22,6 +23,7 @@ import {
   Megaphone,
   MousePointer,
   Receipt,
+  RefreshCw,
   Search,
   Settings,
   Shield,
@@ -63,44 +65,88 @@ export function DashboardScreen({
   const [notifyExpiry, setNotifyExpiry] = useState(true)
   const [notifyWeekly, setNotifyWeekly] = useState(false)
 
-  // Invoices derived from real campaigns
-  const invoices = React.useMemo(() => {
-    return campaigns.map((c, idx) => {
-      const year = new Date().getFullYear()
-      const invNum = `INV-${year}-${String(100000 + (Number(c.id) || idx + 1)).slice(-6)}`
-      const total = c.totalAmount || (c.subtotal ? Math.round(c.subtotal * 1.18) : 1179)
-      const subtotal = c.subtotal || Math.round(total / 1.18)
-      const gst = total - subtotal
-      return {
-        id: invNum,
-        campaign: c.name || `Campaign #${c.id}`,
-        city: c.city || 'Chennai',
-        date: c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN') : 'Recent',
-        subtotal: `₹${subtotal.toLocaleString('en-IN')}`,
-        gst: `₹${gst.toLocaleString('en-IN')}`,
-        amount: `₹${total.toLocaleString('en-IN')}`,
-        status: c.status === 'published' ? 'Paid' : 'Pending',
-        provider: 'YouPI Direct UPI',
-      }
-    })
-  }, [campaigns])
+  // Real-time Analytics, Payments, Invoices & Notifications
+  const [analyticsTotals, setAnalyticsTotals] = useState({ impressions: 0, clicks: 0, ctr: '0.0' })
+  const [byCampaign, setByCampaign] = useState<
+    Record<string, { impressions: number; clicks: number; ctr: number }>
+  >({})
+  const [recentEvents, setRecentEvents] = useState<
+    Array<{
+      id: string | number
+      type: 'impression' | 'click'
+      campaignId: string
+      city: string
+      cta: string
+      createdAt: string
+    }>
+  >([])
+  const [realPayments, setRealPayments] = useState<
+    Array<{
+      id: string | number
+      paymentId: string
+      utr: string
+      amount: number
+      status: string
+      verificationStatus: string
+      campaignName: string
+      createdAt: string
+    }>
+  >([])
+  const [invoices, setInvoices] = useState<
+    Array<{
+      id: string
+      campaign: string
+      date: string
+      subtotal: string
+      gst: string
+      amount: string
+      status: string
+    }>
+  >([])
+  const [isRefreshingAnalytics, setIsRefreshingAnalytics] = useState(false)
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('')
 
-  const [notifications, setNotifications] = useState([
-    {
-      id: 1,
-      title: 'Welcome to PixelWord!',
-      message: 'Your advertiser account is active. Choose an ad space on the canvas to launch your brand.',
-      time: 'Just now',
-      read: false,
-    },
-    {
-      id: 2,
-      title: '18% GST Compliance Active',
-      message: 'All bookings automatically receive official GST tax invoices with UPI payment reconciliation.',
-      time: '1h ago',
-      read: false,
-    },
-  ])
+  const [notifications, setNotifications] = useState<
+    Array<{
+      id: string | number
+      title: string
+      message: string
+      time: string
+      read: boolean
+    }>
+  >([])
+
+  const fetchRealtimeAnalytics = useCallback(async (silent = false) => {
+    if (!silent) setIsRefreshingAnalytics(true)
+    try {
+      const res = await fetch('/api/analytics', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: previewAuthorizationHeaders(),
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      if (data?.totals) setAnalyticsTotals(data.totals)
+      if (data?.byCampaign) setByCampaign(data.byCampaign)
+      if (Array.isArray(data?.recentEvents)) setRecentEvents(data.recentEvents)
+      if (Array.isArray(data?.payments)) setRealPayments(data.payments)
+      if (Array.isArray(data?.invoices)) setInvoices(data.invoices)
+      if (Array.isArray(data?.notifications)) setNotifications(data.notifications)
+      setLastSyncedAt(new Date().toLocaleTimeString('en-IN', { hour12: false }))
+    } catch {
+      // Keep last known metrics
+    } finally {
+      if (!silent) setIsRefreshingAnalytics(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchRealtimeAnalytics(false)
+    const timer = setInterval(() => {
+      fetchRealtimeAnalytics(true)
+    }, 10000)
+    return () => clearInterval(timer)
+  }, [fetchRealtimeAnalytics])
 
   const sidebarItems = [
     { id: 'overview', icon: LayoutDashboard, label: 'Overview' },
@@ -125,8 +171,8 @@ export function DashboardScreen({
 
   const publishedCount = campaigns.filter((c) => c.status === 'published').length
   const draftCount = campaigns.filter((c) => c.status === 'draft').length
-  const totalImpressions = publishedCount * 12400
-  const totalClicks = publishedCount * 840
+  const totalImpressions = analyticsTotals.impressions
+  const totalClicks = analyticsTotals.clicks
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault()
@@ -201,6 +247,14 @@ export function DashboardScreen({
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <button
+              onClick={() => fetchRealtimeAnalytics(false)}
+              title="Refresh real-time analytics"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/8 bg-white hover:bg-black/4 text-xs font-['JetBrains_Mono'] text-muted-foreground cursor-pointer"
+            >
+              <RefreshCw size={12} className={isRefreshingAnalytics ? 'animate-spin text-[#6C5FE6]' : 'text-[#00A882]'} />
+              <span className="hidden sm:inline">{lastSyncedAt ? `Synced ${lastSyncedAt}` : 'Live Sync'}</span>
+            </button>
             {(user?.role === 'admin' || isOwnerEmail(user?.email)) && (
               <button
                 onClick={() => onNavigate('admin')}
@@ -479,21 +533,21 @@ export function DashboardScreen({
           {/* TAB 5: ANALYTICS */}
           {activePage === 'analytics' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="rounded-2xl border border-black/6 bg-white p-5 shadow-xs">
                   <div className="text-xs font-['Outfit'] text-muted-foreground mb-1">Total Impressions</div>
-                  <div className="text-3xl font-['Outfit'] font-black text-foreground">{totalImpressions.toLocaleString()}</div>
-                  <div className="text-xs text-[#00A882] font-['Outfit'] mt-1">Live canvas views</div>
+                  <div className="text-3xl font-['Outfit'] font-black text-foreground">{totalImpressions.toLocaleString('en-IN')}</div>
+                  <div className="text-xs text-[#00A882] font-['Outfit'] mt-1">Real-time tracked canvas views</div>
                 </div>
                 <div className="rounded-2xl border border-black/6 bg-white p-5 shadow-xs">
                   <div className="text-xs font-['Outfit'] text-muted-foreground mb-1">Total Ad Clicks</div>
-                  <div className="text-3xl font-['Outfit'] font-black text-[#6C5FE6]">{totalClicks.toLocaleString()}</div>
-                  <div className="text-xs text-muted-foreground font-['Outfit'] mt-1">Website & WhatsApp visits</div>
+                  <div className="text-3xl font-['Outfit'] font-black text-[#6C5FE6]">{totalClicks.toLocaleString('en-IN')}</div>
+                  <div className="text-xs text-muted-foreground font-['Outfit'] mt-1">Tracked tile &amp; CTA interactions</div>
                 </div>
                 <div className="rounded-2xl border border-black/6 bg-white p-5 shadow-xs">
                   <div className="text-xs font-['Outfit'] text-muted-foreground mb-1">Avg. Click-Through Rate (CTR)</div>
-                  <div className="text-3xl font-['Outfit'] font-black text-[#00A882]">{publishedCount > 0 ? '6.8%' : '0.0%'}</div>
-                  <div className="text-xs text-muted-foreground font-['Outfit'] mt-1">High intent audience</div>
+                  <div className="text-3xl font-['Outfit'] font-black text-[#00A882]">{analyticsTotals.ctr}%</div>
+                  <div className="text-xs text-muted-foreground font-['Outfit'] mt-1">Calculated from live events</div>
                 </div>
               </div>
 
@@ -503,27 +557,58 @@ export function DashboardScreen({
                   <div className="py-8 text-center text-xs text-muted-foreground">No campaign data to analyze yet.</div>
                 ) : (
                   <div className="space-y-3">
-                    {campaigns.map((c) => (
-                      <div key={c.id} className="flex items-center justify-between p-3.5 rounded-xl border border-black/4 hover:bg-black/2 transition-colors">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-[#EDF0F8] overflow-hidden relative">
-                            <CreativeImage campaign={c} sizes="32px" />
+                    {campaigns.map((c) => {
+                      const stats = byCampaign[String(c.id)] || { impressions: 0, clicks: 0, ctr: 0 }
+                      return (
+                        <div key={c.id} className="flex items-center justify-between p-3.5 rounded-xl border border-black/4 hover:bg-black/2 transition-colors">
+                          <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded-lg bg-[#EDF0F8] overflow-hidden relative">
+                              <CreativeImage campaign={c} sizes="32px" />
+                            </div>
+                            <div>
+                              <div className="font-['Outfit'] font-bold text-sm text-foreground">{c.name}</div>
+                              <div className="text-[11px] text-muted-foreground">{c.city || 'Mumbai'} · {c.width} × {c.height}px · {c.status}</div>
+                            </div>
                           </div>
-                          <div>
-                            <div className="font-['Outfit'] font-bold text-sm text-foreground">{c.name}</div>
-                            <div className="text-[11px] text-muted-foreground">{c.city || 'Chennai'} · {c.width} × {c.height}px</div>
+                          <div className="flex items-center gap-6 text-xs font-['JetBrains_Mono']">
+                            <div>
+                              <span className="text-muted-foreground block text-[10px]">Impressions</span>
+                              <span className="font-bold text-foreground">{stats.impressions.toLocaleString('en-IN')}</span>
+                            </div>
+                            <div>
+                              <span className="text-muted-foreground block text-[10px]">Clicks</span>
+                              <span className="font-bold text-[#6C5FE6]">{stats.clicks.toLocaleString('en-IN')}</span>
+                            </div>
+                            <div>
+                              <span className="text-muted-foreground block text-[10px]">CTR</span>
+                              <span className="font-bold text-[#00A882]">{stats.ctr.toFixed(1)}%</span>
+                            </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-6 text-xs font-['JetBrains_Mono']">
-                          <div>
-                            <span className="text-muted-foreground block text-[10px]">Impressions</span>
-                            <span className="font-bold text-foreground">{c.status === 'published' ? '12.4K' : '0'}</span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground block text-[10px]">Clicks</span>
-                            <span className="font-bold text-[#6C5FE6]">{c.status === 'published' ? '840' : '0'}</span>
-                          </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-black/6 bg-white p-6 shadow-xs">
+                <h3 className="font-['Outfit'] font-bold text-base text-foreground mb-3">Recent Live Activity Stream</h3>
+                {recentEvents.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-muted-foreground">
+                    No live canvas impressions or CTA clicks recorded yet. Events appear automatically as visitors view and interact with your published ad.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {recentEvents.map((ev) => (
+                      <div key={ev.id} className="flex items-center justify-between py-2 border-b border-black/4 last:border-0 text-xs font-['JetBrains_Mono']">
+                        <div className="flex items-center gap-2.5">
+                          <Badge color={ev.type === 'click' ? 'purple' : 'teal'}>{ev.type}</Badge>
+                          <span className="text-foreground font-['Outfit'] font-semibold">{ev.cta}</span>
+                          <span className="text-muted-foreground">on {ev.city} canvas</span>
                         </div>
+                        <span className="text-muted-foreground">
+                          {new Date(ev.createdAt).toLocaleTimeString('en-IN')}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -537,15 +622,66 @@ export function DashboardScreen({
             <div className="space-y-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="font-['Outfit'] font-bold text-lg text-foreground">Tax Invoices & Billing</h2>
+                  <h2 className="font-['Outfit'] font-bold text-lg text-foreground">Payments, UTR Verification &amp; Tax Invoices</h2>
                   <p className="text-xs text-muted-foreground font-['Inter'] mt-0.5">
-                    Official GST-compliant tax invoices with 18% GST breakdown
+                    Official 18% GST invoices are issued once UPI settlement is confirmed
                   </p>
                 </div>
                 <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#00A882]/10 border border-[#00A882]/20 text-[#00A882] text-xs font-['Outfit'] font-semibold">
-                  <CheckCircle2 size={14} /> YouPI Live NPCI UPI Settlement
+                  <CheckCircle2 size={14} /> Real-Time Payment Reconciliation
                 </div>
               </div>
+
+              {realPayments.length > 0 && (
+                <div className="rounded-2xl border border-black/6 bg-white overflow-hidden shadow-xs">
+                  <div className="px-6 py-4 border-b border-black/6 bg-[#FAFBFD] font-['Outfit'] font-bold text-sm text-foreground">
+                    UPI Payment Submissions
+                  </div>
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b border-black/6 bg-[#FAFBFD]">
+                        {['Payment ID', 'Campaign', '12-Digit UTR', 'Amount', 'Verification Status', 'Submitted'].map((h) => (
+                          <th key={h} className="text-left px-6 py-3 text-xs font-['JetBrains_Mono'] text-muted-foreground uppercase">
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {realPayments.map((p) => (
+                        <tr key={p.id} className="border-b border-black/4 last:border-0">
+                          <td className="px-6 py-3.5 font-['JetBrains_Mono'] text-xs text-foreground">{p.paymentId}</td>
+                          <td className="px-6 py-3.5 font-['Outfit'] text-sm font-semibold text-foreground">{p.campaignName}</td>
+                          <td className="px-6 py-3.5 font-['JetBrains_Mono'] text-xs text-foreground">{p.utr || '—'}</td>
+                          <td className="px-6 py-3.5 font-['Outfit'] text-sm font-bold text-[#6C5FE6]">₹{p.amount.toLocaleString('en-IN')}</td>
+                          <td className="px-6 py-3.5">
+                            <Badge
+                              color={
+                                p.status === 'success'
+                                  ? 'teal'
+                                  : p.status === 'failed'
+                                    ? 'red'
+                                    : 'amber'
+                              }
+                            >
+                              {p.status === 'success'
+                                ? 'Verified & Paid'
+                                : p.status === 'failed'
+                                  ? 'Not Verified / Rejected'
+                                  : p.status === 'refunded'
+                                    ? 'Refunded'
+                                    : 'Pending Bank Check'}
+                            </Badge>
+                          </td>
+                          <td className="px-6 py-3.5 font-['JetBrains_Mono'] text-xs text-muted-foreground">
+                            {p.createdAt ? new Date(p.createdAt).toLocaleDateString('en-IN') : 'Recent'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               <div className="rounded-2xl border border-black/6 bg-white overflow-hidden shadow-xs">
                 <table className="w-full">
@@ -562,7 +698,7 @@ export function DashboardScreen({
                     {invoices.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="px-6 py-12 text-center text-xs text-muted-foreground font-['Outfit']">
-                          No invoices generated yet. Invoices appear automatically after ad checkout.
+                          No paid tax invoices generated yet. Invoices are issued automatically once payment is verified.
                         </td>
                       </tr>
                     ) : (
@@ -575,7 +711,7 @@ export function DashboardScreen({
                           <td className="px-6 py-4 font-['JetBrains_Mono'] text-xs text-muted-foreground">{inv.gst}</td>
                           <td className="px-6 py-4 font-['Outfit'] text-sm font-bold text-[#6C5FE6]">{inv.amount}</td>
                           <td className="px-6 py-4">
-                            <Badge color="teal">{inv.status}</Badge>
+                            <Badge color={inv.status === 'paid' ? 'teal' : 'amber'}>{inv.status}</Badge>
                           </td>
                           <td className="px-6 py-4">
                             <button

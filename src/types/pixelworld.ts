@@ -63,6 +63,7 @@ export type Screen =
 
 export interface CanvasTile {
   id: number
+  campaignId?: string | number
   x: number
   y: number
   w: number

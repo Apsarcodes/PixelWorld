@@ -1,8 +1,14 @@
 import { appAuth } from '@/lib/app-auth'
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
-import { sendOrderConfirmationEmail } from '@/lib/email/resend'
 import { ensureUserOrganization } from '@/lib/organization'
+import { defaultPaymentProvider } from '@/lib/payments/youpi-provider'
+import {
+  finalizeVerifiedPaymentSettlement,
+  isLiveExternalGatewayConfigured,
+  validateUpiUtr,
+} from '@/lib/payments/settlement'
+import { sanitizeString } from '@/lib/security'
 
 export async function POST(request: Request) {
   try {
@@ -12,21 +18,49 @@ export async function POST(request: Request) {
     }
 
     const ip = getClientIp(request)
-    const rateLimit = checkRateLimit(`pay_confirm:${user.id}_${ip}`, { limit: 30, windowMs: 60000 })
+    const rateLimit = checkRateLimit(`pay_confirm:${user.id}_${ip}`, { limit: 20, windowMs: 60000 })
     if (!rateLimit.success) {
       return Response.json({ error: 'Too many requests. Please wait a moment.' }, { status: 429 })
     }
 
-    const body = (await request.json()) as Record<string, unknown>
-    const orderId = String(body.orderId || '').trim() || `PW-${Date.now()}`
-    const paymentId = String(body.paymentId || '').trim() || `youpi_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
-    const utr = String(body.utr || '').trim() || `UPI-DIRECT-${Date.now()}`
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    const orderId = sanitizeString(body.orderId || '', 80) || `PW-${Date.now()}`
+    const paymentId =
+      sanitizeString(body.paymentId || '', 80) ||
+      `youpi_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
     const rawCampaignId = body.campaignId as string | number | undefined
     const slotId = body.slotId as string | number | undefined
 
+    // Enforce strict 12-digit numeric UPI UTR (no bypass without transaction reference)
+    const utrCheck = validateUpiUtr(body.utr)
+    if (!utrCheck.valid) {
+      return Response.json({ error: utrCheck.error }, { status: 400 })
+    }
+    const utr = utrCheck.utr
+
     const payload = await getPayloadClient()
 
-    // Resolve or provision default organization
+    // Check if this UTR has already been used for another payment
+    const duplicateUtr = await payload.find({
+      collection: 'payments' as any,
+      where: {
+        and: [
+          { transactionHash: { equals: utr } },
+          { paymentId: { not_equals: paymentId } },
+        ],
+      },
+      limit: 1,
+      overrideAccess: true,
+    })
+
+    if (duplicateUtr.docs.length > 0) {
+      return Response.json(
+        { error: 'This 12-digit UTR has already been submitted for another transaction.' },
+        { status: 409 },
+      )
+    }
+
+    // Resolve organization (optional for personal accounts)
     let organizationId: string | number | undefined =
       user.defaultOrganization &&
       typeof user.defaultOrganization === 'object' &&
@@ -38,36 +72,20 @@ export async function POST(request: Request) {
       try {
         organizationId = await ensureUserOrganization(user as any, payload)
         user.defaultOrganization = organizationId as any
-      } catch (err) {
-        console.warn('[Payments Confirm] Organization resolution error:', err)
+      } catch {
+        // Optional for personal accounts
       }
     }
 
-    // Safety fallback: if still missing, ensure organization exists
-    if (!organizationId) {
-      try {
-        const orgs = await payload.find({ collection: 'organizations', limit: 1, overrideAccess: true })
-        if (orgs.docs.length > 0) {
-          organizationId = orgs.docs[0].id
-        } else {
-          const newOrg = await payload.create({
-            collection: 'organizations',
-            overrideAccess: true,
-            data: { name: 'PixelWord Personal Org', type: 'personal', owner: user.id },
-          })
-          organizationId = newOrg.id
-        }
-      } catch {}
-    }
-
-    // Verify campaign validity if provided
+    // Verify campaign validity & ownership
     let validCampaignId: string | number | undefined = undefined
     if (rawCampaignId) {
       try {
         const found = await payload.findByID({
           collection: 'campaigns',
           id: rawCampaignId,
-          overrideAccess: true,
+          overrideAccess: false,
+          user,
         })
         if (found) validCampaignId = found.id
       } catch {
@@ -75,207 +93,180 @@ export async function POST(request: Request) {
       }
     }
 
-    // 1. Check if a payment already exists by indexed columns (never query nested json metadata in SQL)
+    // Find existing payment if webhook or prior attempt already created it
     let paymentDoc: any = null
-    if (paymentId) {
+    try {
+      const existing = await payload.find({
+        collection: 'payments' as any,
+        where: {
+          or: [
+            { paymentId: { equals: paymentId } },
+            { transactionHash: { equals: utr } },
+          ],
+        },
+        limit: 1,
+        overrideAccess: true,
+      })
+      if (existing.docs.length > 0) paymentDoc = existing.docs[0]
+    } catch {}
+
+    const totalAmount = Number(body.amount) || 59
+    const subtotal = Number(body.subtotal) || Math.round(totalAmount / 1.18)
+    const gstAmount = Number(body.gstAmount) || Math.max(0, totalAmount - subtotal)
+    const campaignName = sanitizeString(body.campaignName || `Campaign #${validCampaignId || ''}`, 120)
+    const city = sanitizeString(body.city || 'Mumbai', 60)
+    const days = Math.max(1, Number(body.days) || 1)
+
+    // Check if an external payment gateway webhook or live API confirms settlement
+    let gatewayConfirmed = paymentDoc?.status === 'success' || paymentDoc?.status === 'completed'
+    if (!gatewayConfirmed && isLiveExternalGatewayConfigured()) {
       try {
-        const existing = await payload.find({
-          collection: 'payments' as any,
-          where: { paymentId: { equals: paymentId } },
-          limit: 1,
-          overrideAccess: true,
-        })
-        if (existing.docs.length > 0) paymentDoc = existing.docs[0]
-      } catch (findErr) {
-        console.warn('[Payments Confirm] Existing payment lookup note:', findErr)
+        const verification = await defaultPaymentProvider.verifyPayment(paymentId)
+        if (verification.status === 'success' && Number(verification.amount) >= totalAmount) {
+          gatewayConfirmed = true
+        }
+      } catch {
+        gatewayConfirmed = false
       }
     }
-    if (!paymentDoc && utr) {
-      try {
-        const existingByUtr = await payload.find({
-          collection: 'payments' as any,
-          where: { transactionHash: { equals: utr } },
-          limit: 1,
-          overrideAccess: true,
-        })
-        if (existingByUtr.docs.length > 0) paymentDoc = existingByUtr.docs[0]
-      } catch {}
+
+    const baseMetadata = {
+      ...(paymentDoc?.metadata || {}),
+      orderId,
+      utr,
+      slotId,
+      subtotal,
+      gstAmount,
+      campaignName,
+      city,
+      days,
+      customerEmail: user.email,
+      merchantVpa: process.env.YOUPI_MERCHANT_VPA || 'rafimmedia-1@oksbi',
+      submittedAt: new Date().toISOString(),
     }
 
-    const totalAmount = Number(body.amount) || 50
-    const subtotal = Number(body.subtotal) || Math.round(totalAmount / 1.18)
-    const gstAmount = Number(body.gstAmount) || Math.round(totalAmount - subtotal)
-
     if (paymentDoc) {
-      // Update existing payment to success
       paymentDoc = await payload.update({
         collection: 'payments' as any,
         id: paymentDoc.id,
         data: {
-          status: 'success',
-          transactionHash: utr || (paymentDoc as any).transactionHash || `UPI-${Date.now()}`,
-          verifiedAt: new Date().toISOString(),
+          transactionHash: utr,
+          upiId: utr,
           ...(validCampaignId ? { campaign: validCampaignId } : {}),
+          metadata: {
+            ...baseMetadata,
+            verificationStatus: gatewayConfirmed ? 'verified' : 'pending_verification',
+          },
         },
         overrideAccess: true,
       })
     } else {
-      // Create new verified payment record with safe upsert
-      const payIdToUse = paymentId || `youpi_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
-      try {
-        paymentDoc = await payload.create({
-          collection: 'payments' as any,
-          data: {
-            paymentId: payIdToUse,
-            provider: 'youpi-pg',
-            transactionHash: utr || `UPI-UTR-${Date.now()}`,
-            amount: totalAmount,
-            currency: 'INR',
-            status: 'success',
-            ...(validCampaignId ? { campaign: validCampaignId } : {}),
-            ...(organizationId ? { organization: organizationId } : {}),
-            user: user.id,
-            verifiedAt: new Date().toISOString(),
-            metadata: {
-              orderId,
-              utr,
-              source: 'upi_direct_settlement',
-              merchantVpa: 'rafimmedia-1@oksbi',
-            },
-          },
-          overrideAccess: true,
-        })
-      } catch (createErr) {
-        console.warn('[Payments Confirm] Upsert fallback on create note:', createErr)
-        try {
-          const fallback = await payload.find({
-            collection: 'payments' as any,
-            where: { paymentId: { equals: payIdToUse } },
-            limit: 1,
-            overrideAccess: true,
-          })
-          if (fallback.docs.length > 0) {
-            paymentDoc = await payload.update({
-              collection: 'payments' as any,
-              id: fallback.docs[0].id,
-              data: {
-                status: 'success',
-                transactionHash: utr || `UPI-${Date.now()}`,
-                verifiedAt: new Date().toISOString(),
-                ...(validCampaignId ? { campaign: validCampaignId } : {}),
-              },
-              overrideAccess: true,
-            })
-          }
-        } catch {}
-      }
-    }
-
-    // 2. Generate official GST tax invoice
-    const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`
-    try {
-      await payload.create({
-        collection: 'invoices' as any,
+      paymentDoc = await payload.create({
+        collection: 'payments' as any,
         data: {
-          invoiceNumber,
+          paymentId,
+          provider: 'youpi-pg',
+          transactionHash: utr,
+          upiId: utr,
+          amount: totalAmount,
+          currency: 'INR',
+          status: gatewayConfirmed ? 'success' : 'pending',
+          ...(validCampaignId ? { campaign: validCampaignId } : {}),
           ...(organizationId ? { organization: organizationId } : {}),
           user: user.id,
-          ...(validCampaignId ? { campaign: validCampaignId } : {}),
-          ...(paymentDoc?.id ? { payment: paymentDoc.id } : {}),
-          amount: subtotal,
-          tax: gstAmount,
-          totalAmount,
-          currency: 'INR',
-          status: 'paid',
-          issuedAt: new Date().toISOString(),
-          paidAt: new Date().toISOString(),
+          metadata: {
+            ...baseMetadata,
+            source: gatewayConfirmed ? 'upi_gateway_verified' : 'upi_utr_submission',
+            verificationStatus: gatewayConfirmed ? 'verified' : 'pending_verification',
+          },
         },
         overrideAccess: true,
       })
-    } catch (invErr) {
-      console.warn('[Payments Confirm] Invoice creation note:', invErr)
     }
 
-    // 3. Immediately activate and publish the campaign!
-    if (validCampaignId) {
-      try {
-        await payload.update({
-          collection: 'campaigns',
-          id: validCampaignId,
-          data: {
-            _status: 'published',
-          } as any,
-          overrideAccess: true,
-        })
-      } catch (campErr) {
-        console.warn('[Payments Confirm] Campaign publish note:', campErr)
-      }
+    // Only publish campaign & issue GST invoice if verified by a live gateway/webhook
+    if (gatewayConfirmed) {
+      const { invoiceNumber } = await finalizeVerifiedPaymentSettlement({
+        payload,
+        paymentDoc,
+      })
+      return Response.json({
+        ok: true,
+        status: 'success',
+        paymentId: paymentDoc.paymentId,
+        orderId,
+        utr,
+        invoiceNumber,
+        amount: totalAmount,
+      })
     }
 
-    // 4. Update the reserved slot to occupied
+    // Hold slot temporarily as 'reserved' (NOT occupied/published) pending bank confirmation
     if (slotId) {
       try {
         await payload.update({
           collection: 'inventory-slots' as any,
           id: slotId,
           data: {
-            status: 'occupied',
-            ...(validCampaignId ? { activeCampaign: validCampaignId } : {}),
+            status: 'reserved',
+            reservedBy: user.id,
+            reservedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
           },
           overrideAccess: true,
         })
-      } catch (slotErr) {
-        console.warn('[Payments Confirm] Slot status update note:', slotErr)
+      } catch {
+        // Virtual slot fallback
       }
     }
 
-    // 5. In-app notification
-    if (organizationId) {
-      try {
-        await payload.create({
-          collection: 'notifications' as any,
-          data: {
-            user: user.id,
-            organization: organizationId,
-            title: 'UPI Payment Confirmed',
-            message: `Your payment for campaign #${validCampaignId || ''} was confirmed via UPI (UTR: ${utr || orderId}). Your advertisement is now LIVE on the canvas!`,
-            type: 'success',
-            read: false,
-          },
-          overrideAccess: true,
-        })
-      } catch (notifErr) {
-        console.warn('[Payments Confirm] Notification note:', notifErr)
-      }
-    }
+    // Notify user that UTR was submitted and awaits verification
+    try {
+      await payload.create({
+        collection: 'notifications' as any,
+        data: {
+          user: user.id,
+          ...(organizationId ? { organization: organizationId } : {}),
+          title: 'UTR Submitted — Pending Verification',
+          message: `We received your UPI reference (UTR: ${utr}) for ₹${totalAmount.toLocaleString('en-IN')}. Your ad will go live immediately once bank receipt is confirmed.`,
+          type: 'info',
+          read: false,
+        },
+        overrideAccess: true,
+      })
+    } catch {}
 
-    // 6. Send Order Confirmation & GST Tax Invoice Email via Resend
-    if (user.email) {
-      sendOrderConfirmationEmail({
-        to: user.email,
-        customerName: (user as any).firstName || user.email.split('@')[0],
-        invoiceNumber,
-        campaignName: String(body.campaignName || `Campaign #${validCampaignId || ''}`),
-        city: String(body.city || 'Chennai'),
-        days: Number(body.days) || 1,
-        subtotal,
-        gstAmount,
-        totalAmount,
-        utr: utr || undefined,
-      }).catch((err) => console.error('[Order Confirmation Email Error]', err))
-    }
+    // Audit log
+    try {
+      await payload.create({
+        collection: 'audit-logs' as any,
+        data: {
+          actorType: 'user',
+          actorId: String(user.id),
+          actorEmail: user.email,
+          action: 'payment.utr_submitted',
+          resourceType: 'payment',
+          resourceId: String(paymentDoc.id),
+          ipAddress: ip,
+          changes: { orderId, utr, amount: totalAmount, campaignId: validCampaignId },
+          status: 'success',
+        },
+        overrideAccess: true,
+      })
+    } catch {}
 
     return Response.json({
       ok: true,
-      status: 'success',
-      paymentId: (paymentDoc as any)?.paymentId || paymentId,
+      status: 'pending_verification',
+      paymentId: paymentDoc.paymentId,
       orderId,
-      invoiceNumber,
+      utr,
       amount: totalAmount,
+      message:
+        'UTR submitted for bank verification. Your ad stays in draft until bank settlement is confirmed.',
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unable to confirm payment.'
-    console.error('[Payment Confirmation Fatal Error]', error)
+    const message = error instanceof Error ? error.message : 'Unable to submit payment verification.'
+    console.error('[Payment Confirmation Error]', error)
     return Response.json({ error: message }, { status: 400 })
   }
 }

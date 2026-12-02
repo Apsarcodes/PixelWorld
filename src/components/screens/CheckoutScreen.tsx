@@ -37,6 +37,8 @@ export function CheckoutScreen({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [paymentSuccess, setPaymentSuccess] = useState(false)
+  const [pendingVerification, setPendingVerification] = useState(false)
+  const [submittedUtr, setSubmittedUtr] = useState('')
   const [showUpiModal, setShowUpiModal] = useState(false)
   const [countdown, setCountdown] = useState(15 * 60) // 15-minute lock timer
   const [utrNumber, setUtrNumber] = useState('')
@@ -71,9 +73,9 @@ export function CheckoutScreen({
     return () => clearInterval(timer)
   }, [showUpiModal, paymentSuccess])
 
-  // Polling for real-time payment confirmation via YouPI-PG
+  // Polling for real-time payment confirmation via YouPI-PG or Admin bank verification
   useEffect(() => {
-    if (!showUpiModal || paymentSuccess || !paymentDetails?.paymentId) return
+    if ((!showUpiModal && !pendingVerification) || paymentSuccess || !paymentDetails?.paymentId) return
 
     const pollInterval = setInterval(async () => {
       try {
@@ -85,16 +87,20 @@ export function CheckoutScreen({
           const data = await res.json()
           if (data.status === 'success') {
             setShowUpiModal(false)
+            setPendingVerification(false)
             setPaymentSuccess(true)
+          } else if (data.status === 'failed') {
+            setPendingVerification(false)
+            setError('Payment verification failed or was rejected. Please verify your UPI transaction and retry.')
           }
         }
       } catch {
         // Continue polling
       }
-    }, 3500)
+    }, 4500)
 
     return () => clearInterval(pollInterval)
-  }, [showUpiModal, paymentSuccess, paymentDetails])
+  }, [showUpiModal, pendingVerification, paymentSuccess, paymentDetails])
 
   const formatTimer = (secs: number) => {
     const mins = Math.floor(secs / 60)
@@ -162,12 +168,17 @@ export function CheckoutScreen({
     }
   }
 
-  const handleConfirmPayment = async (customUtr?: string) => {
+  const handleConfirmPayment = async () => {
     if (!paymentDetails || isConfirming) return
+    const trimmedUtr = utrNumber.trim()
+    if (!/^\d{12}$/.test(trimmedUtr) || /^(\d)\1{11}$/.test(trimmedUtr) || trimmedUtr === '123456789012') {
+      setError('Please complete the UPI payment first and enter the valid 12-digit UTR / Reference number from your payment app.')
+      return
+    }
+
     setIsConfirming(true)
     setError('')
     try {
-      const utrToUse = (customUtr || utrNumber || '').trim() || `UPI-${Date.now()}`
       const res = await fetch('/api/payments/confirm', {
         method: 'POST',
         headers: {
@@ -178,7 +189,7 @@ export function CheckoutScreen({
         body: JSON.stringify({
           paymentId: paymentDetails.paymentId,
           orderId: paymentDetails.orderId,
-          utr: utrToUse,
+          utr: trimmedUtr,
           amount: paymentDetails.amount,
           subtotal: paymentDetails.subtotal,
           gstAmount: paymentDetails.gstAmount,
@@ -192,16 +203,76 @@ export function CheckoutScreen({
 
       const data = await res.json()
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to confirm payment.')
+        throw new Error(data.error || 'Failed to verify payment.')
       }
 
       setShowUpiModal(false)
-      setPaymentSuccess(true)
+      if (data.status === 'success') {
+        setPendingVerification(false)
+        setPaymentSuccess(true)
+      } else {
+        setSubmittedUtr(data.utr || trimmedUtr)
+        setPendingVerification(true)
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to confirm payment. Please check UTR number.')
+      setError(err instanceof Error ? err.message : 'Unable to submit UTR. Please check your 12-digit reference number.')
     } finally {
       setIsConfirming(false)
     }
+  }
+
+  if (pendingVerification) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-3xl border border-amber-500/25 bg-card p-8 shadow-xl text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-amber-500/15 text-amber-600 flex items-center justify-center mx-auto">
+            <Clock size={34} />
+          </div>
+          <h2 className="font-['Outfit'] font-black text-2xl text-foreground">
+            UTR Submitted — Pending Verification
+          </h2>
+          <p className="text-sm text-muted-foreground font-['Inter'] leading-relaxed">
+            Your UPI transaction reference for{' '}
+            <span className="font-semibold text-foreground">
+              {campaign?.brandName || 'your campaign'}
+            </span>{' '}
+            has been logged. Your ad stays in <strong>Draft</strong> and will go live automatically as soon as bank receipt is confirmed.
+          </p>
+          <div className="rounded-xl border border-black/6 bg-[#EDF0F8] p-4 text-xs font-['JetBrains_Mono'] space-y-1.5 text-left">
+            <div>
+              Order ID: <span className="text-foreground font-semibold">{paymentDetails?.orderId}</span>
+            </div>
+            <div>
+              Submitted UTR: <span className="text-foreground font-semibold">{submittedUtr}</span>
+            </div>
+            <div>
+              Amount: <span className="text-foreground font-semibold">₹{paymentDetails?.amount?.toLocaleString()}</span>
+            </div>
+            <div>
+              Status: <span className="text-amber-600 font-semibold">Pending Bank Settlement Check</span>
+            </div>
+          </div>
+          <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground font-['Inter']">
+            <Loader2 size={13} className="animate-spin text-[#6C5FE6]" />
+            <span>Auto-checking confirmation status...</span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <PrimaryBtn className="flex-1 justify-center" onClick={() => onNavigate('dashboard')}>
+              Track in Dashboard <ArrowRight size={16} />
+            </PrimaryBtn>
+            <GhostBtn
+              className="flex-1 justify-center"
+              onClick={() => {
+                setPendingVerification(false)
+                setShowUpiModal(true)
+              }}
+            >
+              Update UTR
+            </GhostBtn>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   if (paymentSuccess) {
@@ -583,59 +654,52 @@ export function CheckoutScreen({
               </div>
             )}
 
-            {/* Instant Activation Card */}
-            <div className="p-3.5 rounded-2xl bg-[#00A882]/8 border border-[#00A882]/25 space-y-3 mb-2">
+            {/* Strict 12-Digit UTR Verification Card */}
+            <div className="p-3.5 rounded-2xl bg-[#6C5FE6]/6 border border-[#6C5FE6]/20 space-y-3 mb-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-['Outfit'] font-bold text-[#00A882]">
-                  Step 2: Bank Received Payment?
+                <span className="text-xs font-['Outfit'] font-bold text-foreground">
+                  Step 2: Enter 12-Digit UPI UTR Number
                 </span>
-                <span className="text-[10px] text-muted-foreground font-semibold font-['JetBrains_Mono']">
-                  Instant Activation
+                <span className="text-[10px] text-[#6C5FE6] font-semibold font-['JetBrains_Mono']">
+                  Required After Paying
                 </span>
               </div>
 
-              <button
-                onClick={() => handleConfirmPayment()}
-                disabled={isConfirming}
-                className="w-full py-3 rounded-xl bg-[#00A882] hover:bg-[#009674] text-white text-sm font-['Outfit'] font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#00A882]/25 disabled:opacity-50"
-              >
-                {isConfirming ? (
-                  <>
-                    <Loader2 size={16} className="animate-spin" /> Verifying Bank Settlement...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 size={16} /> I Have Paid ₹{paymentDetails.amount.toLocaleString()} — Activate My Ad
-                  </>
-                )}
-              </button>
+              <p className="text-[11px] text-muted-foreground font-['Inter'] leading-relaxed">
+                After transferring ₹{paymentDetails.amount.toLocaleString()} via GPay, PhonePe, Paytm, or BHIM, paste the <strong>12-digit UTR / UPI Reference ID</strong> from your receipt to submit for verification.
+              </p>
 
-              <div className="border-t border-black/8 pt-2.5">
-                <div className="text-[11px] text-muted-foreground font-['Outfit'] mb-1.5">
-                  Have 12-digit UPI UTR / Reference number from bank SMS? (Optional)
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={utrNumber}
-                    onChange={(e) => setUtrNumber(e.target.value)}
-                    placeholder="Enter 12-digit UPI UTR"
-                    className="flex-1 bg-white border border-black/10 rounded-xl px-3 py-2 text-xs font-['JetBrains_Mono'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]"
-                  />
-                  <button
-                    onClick={() => handleConfirmPayment()}
-                    disabled={isConfirming}
-                    className="px-3 py-2 rounded-xl bg-[#6C5FE6] hover:bg-[#5C4FE0] text-white text-xs font-['Outfit'] font-bold transition-all disabled:opacity-50 shrink-0 cursor-pointer"
-                  >
-                    Confirm UTR
-                  </button>
-                </div>
+              <div className="space-y-2.5">
+                <input
+                  value={utrNumber}
+                  onChange={(e) => setUtrNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                  inputMode="numeric"
+                  maxLength={12}
+                  placeholder="Enter 12-digit UPI UTR (e.g. 433612345678)"
+                  className="w-full bg-white border border-black/10 rounded-xl px-3.5 py-2.5 text-sm font-['JetBrains_Mono'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]"
+                />
+                <button
+                  onClick={() => handleConfirmPayment()}
+                  disabled={isConfirming || utrNumber.trim().length !== 12}
+                  className="w-full py-3 rounded-xl bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white text-sm font-['Outfit'] font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#6C5FE6]/20 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isConfirming ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" /> Submitting UTR for Verification...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={16} /> Submit 12-Digit UTR for Verification
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
             {/* Status indicator */}
             <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground font-['Inter'] py-1">
               <Loader2 size={13} className="animate-spin text-[#6C5FE6]" />
-              <span>Listening for live bank webhook or manual confirmation...</span>
+              <span>Listening for gateway settlement or enter 12-digit UTR above...</span>
             </div>
           </div>
         </div>
