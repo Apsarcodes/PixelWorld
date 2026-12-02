@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import Link from 'next/link'
 import {
   ArrowLeft,
   Search,
@@ -16,6 +17,16 @@ import {
 } from 'lucide-react'
 import type { Screen, CityCard } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge, StatCard } from '@/components/common/UIComponents'
+import { CITY_SEO_DATA } from '@/lib/seo'
+
+const INITIAL_CITY_CARDS: CityCard[] = CITY_SEO_DATA.map((c) => ({
+  name: c.name,
+  slug: c.slug,
+  icon: c.icon,
+  ads: 0,
+  available: 100,
+  occupancy: 0,
+}))
 
 export function CountryScreen({
   onNavigate,
@@ -24,7 +35,7 @@ export function CountryScreen({
   onNavigate: (s: Screen) => void
   onSelectCity?: (city: string) => void
 }) {
-  const [cities, setCities] = useState<CityCard[]>([])
+  const [cities, setCities] = useState<CityCard[]>(INITIAL_CITY_CARDS)
   const [search, setSearch] = useState('')
   const [isLoading, setIsLoading] = useState(false)
 
@@ -129,7 +140,7 @@ export function CountryScreen({
         </div>
 
         {/* Country stats */}
-        <div className="grid grid-cols-4 gap-4 mb-10">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-10">
           <StatCard
             label="Active Ads"
             value={totalAds.toLocaleString()}
@@ -199,31 +210,39 @@ export function CountryScreen({
                 />
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">{city.occupancy}% occupied</span>
-                <button className="flex items-center gap-1 text-xs text-[#6C5FE6] font-['Outfit'] font-semibold group-hover:gap-2 transition-all">
+                <Link
+                  href={`/cities/${city.slug || city.name.toLowerCase().replace(/\s+/g, '-')}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-xs text-muted-foreground hover:text-[#6C5FE6] underline-offset-2 hover:underline"
+                >
+                  City Info ({city.occupancy}% occupied)
+                </Link>
+                <span className="flex items-center gap-1 text-xs text-[#6C5FE6] font-['Outfit'] font-semibold group-hover:gap-2 transition-all">
                   Explore <ChevronRight size={12} />
-                </button>
+                </span>
               </div>
             </div>
           ))}
         </div>
 
-        {/* Premium banner */}
-        <div className="mt-10 rounded-2xl border border-[#F59E0B]/20 bg-[#F59E0B]/5 p-6 flex items-center justify-between">
+        {/* Metro canvas banner */}
+        <div className="mt-10 rounded-2xl border border-[#F59E0B]/20 bg-[#F59E0B]/5 p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="w-10 h-10 rounded-xl bg-[#F59E0B]/15 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-[#F59E0B]/15 flex items-center justify-center shrink-0">
               <Star size={18} className="text-[#F59E0B]" />
             </div>
             <div>
               <div className="font-['Outfit'] font-bold text-foreground">
-                Premium Canvas Spaces Available in Mumbai & Delhi
+                Prime Canvas Spaces Available Across Mumbai, Delhi NCR &amp; Bangalore
               </div>
               <div className="text-sm text-muted-foreground">
-                High-traffic zones with 2.8M+ monthly impressions
+                Book Small (₹50/day), Medium (₹150/day), or Large (₹300/day) interactive slots with instant UPI checkout
               </div>
             </div>
           </div>
-          <PrimaryBtn small>View Premium Spaces</PrimaryBtn>
+          <PrimaryBtn small onClick={() => onNavigate('canvas')}>
+            Open Live Canvas
+          </PrimaryBtn>
         </div>
       </div>
     </div>

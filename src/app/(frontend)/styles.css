@@ -1,5 +1,19 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700;800;900&display=swap');
 @import 'tailwindcss';
+
+/* Map legacy utility font classes to self-hosted next/font/google CSS variables */
+@layer utilities {
+  [class*="font-['Outfit']"] {
+    font-family: var(--font-outfit), system-ui, -apple-system, sans-serif;
+  }
+
+  [class*="font-['Inter']"] {
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  }
+
+  [class*="font-['JetBrains_Mono']"] {
+    font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+  }
+}
 
 .figma-custom-code-fragment {
   display: contents;

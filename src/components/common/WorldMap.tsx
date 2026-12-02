@@ -4,33 +4,33 @@ export function WorldMap({ onCountryClick }: { onCountryClick: (country: string)
   const [hovered, setHovered] = useState<string | null>(null)
 
   const countries = [
-    { id: 'usa', name: 'USA', cx: 160, cy: 195, r: 24, ads: '18,340', color: '#6C5FE6' },
-    { id: 'brazil', name: 'Brazil', cx: 240, cy: 355, r: 18, ads: '6,120', color: '#00A882' },
-    { id: 'uk', name: 'UK', cx: 462, cy: 120, r: 12, ads: '9,200', color: '#00A882' },
-    { id: 'germany', name: 'Germany', cx: 494, cy: 130, r: 11, ads: '7,450', color: '#00A882' },
-    { id: 'uae', name: 'UAE', cx: 620, cy: 225, r: 14, ads: '4,230', color: '#F59E0B' },
-    { id: 'india', name: 'India', cx: 690, cy: 280, r: 22, ads: '12,450', color: '#6C5FE6' },
-    { id: 'china', name: 'China', cx: 775, cy: 195, r: 20, ads: '10,890', color: '#EC4899' },
-    { id: 'japan', name: 'Japan', cx: 860, cy: 195, r: 13, ads: '5,670', color: '#00A882' },
-    { id: 'australia', name: 'Australia', cx: 840, cy: 390, r: 16, ads: '3,980', color: '#00A882' },
-    { id: 'nigeria', name: 'Nigeria', cx: 480, cy: 295, r: 13, ads: '2,140', color: '#00A882' },
-    { id: 'saudi', name: 'Saudi Arabia', cx: 600, cy: 240, r: 13, ads: '3,560', color: '#F59E0B' },
-    { id: 'canada', name: 'Canada', cx: 160, cy: 130, r: 14, ads: '4,820', color: '#00A882' },
-    { id: 'mexico', name: 'Mexico', cx: 150, cy: 240, r: 12, ads: '2,680', color: '#00A882' },
-    { id: 'argentina', name: 'Argentina', cx: 220, cy: 420, r: 12, ads: '1,940', color: '#00A882' },
+    { id: 'usa', name: 'USA', cx: 160, cy: 195, r: 24, status: 'Coming Soon', color: '#6C5FE6' },
+    { id: 'brazil', name: 'Brazil', cx: 240, cy: 355, r: 18, status: 'Coming Soon', color: '#00A882' },
+    { id: 'uk', name: 'UK', cx: 462, cy: 120, r: 12, status: 'Coming Soon', color: '#00A882' },
+    { id: 'germany', name: 'Germany', cx: 494, cy: 130, r: 11, status: 'Coming Soon', color: '#00A882' },
+    { id: 'uae', name: 'UAE', cx: 620, cy: 225, r: 14, status: 'Coming Soon', color: '#F59E0B' },
+    { id: 'india', name: 'India', cx: 690, cy: 280, r: 22, status: '8 Live Metros', color: '#6C5FE6' },
+    { id: 'china', name: 'China', cx: 775, cy: 195, r: 20, status: 'Coming Soon', color: '#EC4899' },
+    { id: 'japan', name: 'Japan', cx: 860, cy: 195, r: 13, status: 'Coming Soon', color: '#00A882' },
+    { id: 'australia', name: 'Australia', cx: 840, cy: 390, r: 16, status: 'Coming Soon', color: '#00A882' },
+    { id: 'nigeria', name: 'Nigeria', cx: 480, cy: 295, r: 13, status: 'Coming Soon', color: '#00A882' },
+    { id: 'saudi', name: 'Saudi Arabia', cx: 600, cy: 240, r: 13, status: 'Coming Soon', color: '#F59E0B' },
+    { id: 'canada', name: 'Canada', cx: 160, cy: 130, r: 14, status: 'Coming Soon', color: '#00A882' },
+    { id: 'mexico', name: 'Mexico', cx: 150, cy: 240, r: 12, status: 'Coming Soon', color: '#00A882' },
+    { id: 'argentina', name: 'Argentina', cx: 220, cy: 420, r: 12, status: 'Coming Soon', color: '#00A882' },
     {
       id: 'southafrica',
       name: 'South Africa',
       cx: 520,
       cy: 420,
       r: 12,
-      ads: '1,780',
+      status: 'Coming Soon',
       color: '#00A882',
     },
-    { id: 'singapore', name: 'Singapore', cx: 790, cy: 310, r: 10, ads: '2,210', color: '#00A882' },
-    { id: 'indonesia', name: 'Indonesia', cx: 820, cy: 330, r: 14, ads: '3,450', color: '#EC4899' },
-    { id: 'kenya', name: 'Kenya', cx: 560, cy: 320, r: 10, ads: '1,120', color: '#00A882' },
-    { id: 'france', name: 'France', cx: 474, cy: 145, r: 12, ads: '5,890', color: '#00A882' },
+    { id: 'singapore', name: 'Singapore', cx: 790, cy: 310, r: 10, status: 'Coming Soon', color: '#00A882' },
+    { id: 'indonesia', name: 'Indonesia', cx: 820, cy: 330, r: 14, status: 'Coming Soon', color: '#EC4899' },
+    { id: 'kenya', name: 'Kenya', cx: 560, cy: 320, r: 10, status: 'Coming Soon', color: '#00A882' },
+    { id: 'france', name: 'France', cx: 474, cy: 145, r: 12, status: 'Coming Soon', color: '#00A882' },
   ]
 
   return (
@@ -252,7 +252,7 @@ export function WorldMap({ onCountryClick }: { onCountryClick: (country: string)
                     fontSize="7"
                     fontFamily="JetBrains Mono"
                   >
-                    {c.ads} active ads
+                    {c.status}
                   </text>
                   {isClickable && (
                     <text

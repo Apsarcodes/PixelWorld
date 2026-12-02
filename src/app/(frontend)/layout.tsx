@@ -1,21 +1,46 @@
 import React from 'react'
 import type { Metadata } from 'next'
 import Script from 'next/script'
+import { Inter, JetBrains_Mono, Outfit } from 'next/font/google'
 import { BodyCustomCode, renderHeadCustomCode } from '@/lib/make-custom-code'
 import { makeSiteSettings, sanitizeHtmlAttribute } from '@/lib/make-site-settings'
+import { getCanonicalSiteUrl, SITE_URL } from '@/lib/seo'
 import './styles.css'
 
+const inter = Inter({
+  subsets: ['latin'],
+  weight: ['300', '400', '500', '600', '700'],
+  variable: '--font-inter',
+  display: 'swap',
+})
+
+const outfit = Outfit({
+  subsets: ['latin'],
+  weight: ['300', '400', '500', '600', '700', '800', '900'],
+  variable: '--font-outfit',
+  display: 'swap',
+})
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-jetbrains-mono',
+  display: 'swap',
+})
+
+const siteUrl = getCanonicalSiteUrl()
 const defaultTitle = 'PixelWord — Location-Based Digital Advertising Marketplace'
 const title = makeSiteSettings.title ?? defaultTitle
 const description =
   makeSiteSettings.description ??
-  'PixelWord is India\'s premier hyper-local digital advertising marketplace with live pixel canvas exploration and instant campaign booking across 8 Indian metros.'
+  'PixelWord is India’s hyper-local digital advertising marketplace with live pixel canvas exploration across 8 Indian metros and instant UPI campaign booking starting at ₹50/day.'
 const favicon = makeSiteSettings.icons?.icon
 const socialImage = makeSiteSettings.openGraph?.image
 const googleAnalyticsId = sanitizeHtmlAttribute(makeSiteSettings.analytics?.googleAnalyticsId)
+const googleSiteVerification = process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://pixelword.in'),
+  metadataBase: new URL(siteUrl),
   title: {
     default: title,
     template: '%s | PixelWord',
@@ -25,19 +50,16 @@ export const metadata: Metadata = {
     'PixelWord',
     'pixelword',
     'pixelword.in',
-    'digital advertising',
-    'interactive billboard',
-    'pixel canvas',
-    'hyperlocal advertising india',
-    'billboard booking',
-    'mumbai ads',
-    'bangalore ads',
-    'delhi ads',
-    'chennai ads',
+    'digital advertising India',
+    'interactive digital billboard',
+    'pixel ad canvas',
+    'hyperlocal advertising India',
+    'online billboard booking',
+    'Mumbai digital ads',
+    'Bangalore digital ads',
+    'Delhi NCR digital ads',
+    'Chennai digital ads',
   ],
-  alternates: {
-    canonical: 'https://pixelword.in',
-  },
   robots: {
     index: true,
     follow: true,
@@ -49,22 +71,55 @@ export const metadata: Metadata = {
       'max-snippet': -1,
     },
   },
-  icons: favicon ? { icon: favicon } : undefined,
+  ...(favicon ? { icons: { icon: favicon } } : {}),
+  ...(googleSiteVerification ? { verification: { google: googleSiteVerification } } : {}),
   openGraph: {
     type: 'website',
     locale: 'en_IN',
-    url: 'https://pixelword.in',
+    url: SITE_URL,
     siteName: 'PixelWord',
     title,
     description,
-    images: socialImage ? [{ url: socialImage, width: 1200, height: 630, alt: 'PixelWord Advertising' }] : undefined,
+    ...(socialImage
+      ? {
+          images: [{ url: socialImage, width: 1200, height: 630, alt: 'PixelWord Digital Advertising Marketplace' }],
+        }
+      : {}),
   },
   twitter: {
     card: 'summary_large_image',
     title,
     description,
-    images: socialImage ? [socialImage] : undefined,
+    ...(socialImage ? { images: [socialImage] } : {}),
   },
+}
+
+const organizationJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization',
+      '@id': `${SITE_URL}/#organization`,
+      name: 'PixelWord',
+      alternateName: ['pixelword', 'pixelword.in', 'PixelWord Advertising'],
+      url: SITE_URL,
+      logo: `${SITE_URL}/apple-icon`,
+      areaServed: {
+        '@type': 'Country',
+        name: 'India',
+      },
+    },
+    {
+      '@type': 'WebSite',
+      '@id': `${SITE_URL}/#website`,
+      name: 'PixelWord',
+      alternateName: ['pixelword', 'pixelword.in'],
+      url: SITE_URL,
+      publisher: { '@id': `${SITE_URL}/#organization` },
+      description,
+      inLanguage: 'en-IN',
+    },
+  ],
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -73,31 +128,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const customScripts = makeSiteSettings.customScripts
 
   return (
-    <html lang={language}>
+    <html lang={language} className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable}`}>
       <head>
         {renderHeadCustomCode(customScripts?.headStart, 'head-start')}
         {renderHeadCustomCode(customScripts?.headEnd, 'head-end')}
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
-              '@context': 'https://schema.org',
-              '@type': 'WebSite',
-              name: 'PixelWord',
-              alternateName: ['pixelword', 'pixelword.in', 'PixelWord Advertising'],
-              url: 'https://pixelword.in',
-              description:
-                'Hyper-local digital advertising marketplace with live pixel canvas exploration and instant campaign booking across 8 Indian metros.',
-              potentialAction: {
-                '@type': 'SearchAction',
-                target: 'https://pixelword.in/?search={search_term_string}',
-                'query-input': 'required name=search_term_string',
-              },
-            }),
+            __html: JSON.stringify(organizationJsonLd),
           }}
         />
       </head>
-      <body className="min-h-screen bg-white text-zinc-950 antialiased">
+      <body className="min-h-screen bg-white text-zinc-950 antialiased font-['Inter']">
         <BodyCustomCode html={customScripts?.bodyStart} />
         {addBypassLinks && (
           <a className="figma-bypass-link" href="#root">

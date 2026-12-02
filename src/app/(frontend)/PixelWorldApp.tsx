@@ -19,7 +19,15 @@ import { UserProfileScreen } from '@/components/screens/UserProfileScreen'
 import { isOwnerEmail } from '@/constants/auth'
 import { detectUserCity } from '@/lib/geo'
 
-export default function PixelWorldApp({ initialUser }: { initialUser: AppUser | null }) {
+export default function PixelWorldApp({
+  initialUser,
+  initialScreen,
+  initialCity,
+}: {
+  initialUser: AppUser | null
+  initialScreen?: Screen
+  initialCity?: string
+}) {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
     if (typeof window !== 'undefined' && localStorage.getItem('pixelworld_signed_out') === 'true') {
       return null
@@ -32,14 +40,27 @@ export default function PixelWorldApp({ initialUser }: { initialUser: AppUser | 
     currentUserRef.current = currentUser
   }, [currentUser])
 
-  // Geolocation auto-detection on initial mount if no city stored
+  // Geolocation auto-detection on initial mount if no city stored or requested via URL
   useEffect(() => {
-    if (typeof window !== 'undefined' && !localStorage.getItem('pixelworld_selected_city')) {
-      detectUserCity().then(handleSelectCity).catch(() => {})
+    if (typeof window !== 'undefined') {
+      const urlCity = new URLSearchParams(window.location.search).get('city')
+      if (urlCity) {
+        handleSelectCity(urlCity)
+        return
+      }
+      if (initialCity) {
+        handleSelectCity(initialCity)
+        return
+      }
+      if (!localStorage.getItem('pixelworld_selected_city')) {
+        detectUserCity().then(handleSelectCity).catch(() => {})
+      }
     }
-  }, [])
+  }, [initialCity])
 
   const [screen, setScreen] = useState<Screen>(() => {
+    if (initialScreen) return initialScreen
+
     if (typeof window !== 'undefined') {
       if (localStorage.getItem('pixelworld_signed_out') === 'true') {
         return 'landing'
@@ -60,7 +81,10 @@ export default function PixelWorldApp({ initialUser }: { initialUser: AppUser | 
   })
 
   const [selectedCity, setSelectedCity] = useState<string>(() => {
+    if (initialCity) return initialCity.toLowerCase().trim()
     if (typeof window !== 'undefined') {
+      const urlCity = new URLSearchParams(window.location.search).get('city')
+      if (urlCity) return urlCity.toLowerCase().trim()
       return localStorage.getItem('pixelworld_selected_city') || 'mumbai'
     }
     return 'mumbai'
@@ -100,12 +124,15 @@ export default function PixelWorldApp({ initialUser }: { initialUser: AppUser | 
 
   useEffect(() => {
     const handlePopState = (e: PopStateEvent) => {
-      const targetScreen = e.state?.screen || (new URLSearchParams(window.location.search).get('screen') as Screen)
-      if (targetScreen) {
-        setScreen(targetScreen)
-      } else {
-        setScreen('landing')
-      }
+      const targetScreen =
+        e.state?.screen ||
+        (new URLSearchParams(window.location.search).get('screen') as Screen) ||
+        (window.location.pathname === '/canvas'
+          ? 'canvas'
+          : window.location.pathname === '/cities'
+            ? 'country'
+            : 'landing')
+      setScreen(targetScreen)
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
@@ -154,10 +181,11 @@ export default function PixelWorldApp({ initialUser }: { initialUser: AppUser | 
             localStorage.removeItem('pixelworld_signed_out')
           }
           setCurrentUser(result.user)
-          // Session restore: keep user's active screen
-          if (typeof window !== 'undefined') {
+          // Session restore: keep user's active screen unless route explicitly requested a screen
+          if (typeof window !== 'undefined' && !initialScreen) {
+            const urlScreen = new URLSearchParams(window.location.search).get('screen') as Screen
             const saved = localStorage.getItem('pixelworld_active_screen') as Screen
-            if (saved && saved !== 'login' && saved !== 'signup') {
+            if (!urlScreen && saved && saved !== 'login' && saved !== 'signup') {
               setScreen(saved)
             }
           }
@@ -192,56 +220,56 @@ export default function PixelWorldApp({ initialUser }: { initialUser: AppUser | 
   }, [currentUser])
 
   const nav = (nextScreen: Screen, overrideUser?: AppUser | null) => {
-    if (nextScreen !== screen) {
+    const activeUser = overrideUser !== undefined ? overrideUser : currentUserRef.current
+
+    let resolvedScreen: Screen = nextScreen
+    if (!activeUser) {
+      if (
+        nextScreen !== 'landing' &&
+        nextScreen !== 'country' &&
+        nextScreen !== 'canvas' &&
+        nextScreen !== 'login' &&
+        nextScreen !== 'signup'
+      ) {
+        resolvedScreen = 'login'
+      }
+    } else {
+      const isAdmin = activeUser.role === 'admin' || isOwnerEmail(activeUser.email)
+      if (isAdmin) {
+        if (nextScreen === 'create-ad' || nextScreen === 'checkout') {
+          resolvedScreen = 'admin-canvas'
+        }
+      } else if (
+        nextScreen === 'admin' ||
+        nextScreen === 'admin-mod' ||
+        nextScreen === 'admin-canvas'
+      ) {
+        resolvedScreen = 'dashboard'
+      }
+    }
+
+    if (resolvedScreen !== screen) {
       setHistory((prev) => [...prev, screen])
     }
+
     if (typeof window !== 'undefined') {
-      localStorage.setItem('pixelworld_active_screen', nextScreen)
+      localStorage.setItem('pixelworld_active_screen', resolvedScreen)
+      const targetUrl =
+        resolvedScreen === 'landing'
+          ? '/'
+          : resolvedScreen === 'canvas'
+            ? '/canvas'
+            : resolvedScreen === 'country'
+              ? '/cities'
+              : `/?screen=${resolvedScreen}`
       try {
-        window.history.pushState({ screen: nextScreen }, '', `?screen=${nextScreen}`)
+        window.history.pushState({ screen: resolvedScreen }, '', targetUrl)
       } catch {
         // Fallback
       }
     }
 
-    const activeUser = overrideUser !== undefined ? overrideUser : currentUserRef.current
-
-    if (!activeUser) {
-      // Public visitors can freely view landing, country, canvas
-      if (
-        nextScreen === 'landing' ||
-        nextScreen === 'country' ||
-        nextScreen === 'canvas' ||
-        nextScreen === 'login' ||
-        nextScreen === 'signup'
-      ) {
-        setScreen(nextScreen)
-        return
-      }
-      setScreen('login')
-      return
-    }
-
-    const isAdmin = activeUser.role === 'admin' || isOwnerEmail(activeUser.email)
-
-    // Admin role separation: Admins cannot make payments or book spaces; they manage inventory & view revenue
-    if (isAdmin) {
-      if (nextScreen === 'create-ad' || nextScreen === 'checkout') {
-        setScreen('admin-canvas')
-        return
-      }
-    } else {
-      if (
-        nextScreen === 'admin' ||
-        nextScreen === 'admin-mod' ||
-        nextScreen === 'admin-canvas'
-      ) {
-        setScreen('dashboard')
-        return
-      }
-    }
-
-    setScreen(nextScreen)
+    setScreen(resolvedScreen)
   }
 
   const logout = async () => {
@@ -259,6 +287,9 @@ export default function PixelWorldApp({ initialUser }: { initialUser: AppUser | 
       localStorage.setItem('pixelworld_signed_out', 'true')
       localStorage.removeItem('pixelworld_active_screen')
       sessionStorage.clear()
+      try {
+        window.history.replaceState({ screen: 'landing' }, '', '/')
+      } catch {}
     }
     setCurrentUser(null)
     setScreen('landing')
