@@ -398,21 +398,29 @@ export function CanvasScreen({
               className="bg-[#EDF0F8] border border-black/8 rounded-lg pl-9 pr-4 py-2 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/40 w-48 xl:w-60"
             />
           </div>
-          {user && (user.role === 'admin' || isOwnerEmail(user.email)) && (
-            <GhostBtn small className="hidden sm:inline-flex" onClick={() => onNavigate('admin')}>
-              Admin
-            </GhostBtn>
+          {user && (user.role === 'admin' || isOwnerEmail(user.email)) ? (
+            <>
+              <GhostBtn small className="hidden sm:inline-flex" onClick={() => onNavigate('admin-canvas')}>
+                Manage Slots
+              </GhostBtn>
+              <PrimaryBtn small onClick={() => onNavigate('admin')}>
+                Admin Panel
+              </PrimaryBtn>
+            </>
+          ) : (
+            <>
+              <GhostBtn small className="hidden sm:inline-flex" onClick={() => onNavigate(user ? 'dashboard' : 'login')}>
+                My Ads
+              </GhostBtn>
+              <PrimaryBtn
+                small
+                className="px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm"
+                onClick={() => setShowCreate(true)}
+              >
+                + Post Ad
+              </PrimaryBtn>
+            </>
           )}
-          <GhostBtn small className="hidden sm:inline-flex" onClick={() => onNavigate(user ? 'dashboard' : 'login')}>
-            My Ads
-          </GhostBtn>
-          <PrimaryBtn
-            small
-            className="px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm"
-            onClick={() => setShowCreate(true)}
-          >
-            + Post Ad
-          </PrimaryBtn>
           {user ? (
             <button
               onClick={() => onNavigate(user.role === 'admin' || isOwnerEmail(user.email) ? 'admin' : 'dashboard')}
@@ -604,6 +612,11 @@ export function CanvasScreen({
                     setSelectedSpace(null)
                     trackAdClick(tile, 'tile_open')
                   } else {
+                    const isAdmin = user && (user.role === 'admin' || isOwnerEmail(user.email))
+                    if (isAdmin) {
+                      onNavigate('admin-canvas')
+                      return
+                    }
                     setSelectedSpace(tile)
                     setSelectedAd(null)
                   }

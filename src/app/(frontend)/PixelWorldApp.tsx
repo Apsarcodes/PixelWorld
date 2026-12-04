@@ -223,6 +223,11 @@ export default function PixelWorldApp({
             if (!urlScreen && saved && saved !== 'login' && saved !== 'signup') {
               if (saved.startsWith('admin') && !userIsAdmin) {
                 setScreen('dashboard')
+              } else if (
+                userIsAdmin &&
+                (saved === 'dashboard' || saved === 'expiring' || saved === 'create-ad' || saved === 'checkout')
+              ) {
+                setScreen('admin')
               } else {
                 setScreen(saved)
               }
@@ -300,11 +305,19 @@ export default function PixelWorldApp({
       }
     } else {
       const isAdmin = activeUser.role === 'admin' || isOwnerEmail(activeUser.email)
-      if (
-        !isAdmin &&
-        (nextScreen === 'admin' ||
-          nextScreen === 'admin-mod' ||
-          nextScreen === 'admin-canvas')
+      if (isAdmin) {
+        if (
+          nextScreen === 'dashboard' ||
+          nextScreen === 'expiring' ||
+          nextScreen === 'create-ad' ||
+          nextScreen === 'checkout'
+        ) {
+          resolvedScreen = nextScreen === 'create-ad' || nextScreen === 'checkout' ? 'admin-canvas' : 'admin'
+        }
+      } else if (
+        nextScreen === 'admin' ||
+        nextScreen === 'admin-mod' ||
+        nextScreen === 'admin-canvas'
       ) {
         resolvedScreen = 'dashboard'
       }
@@ -463,7 +476,8 @@ export default function PixelWorldApp({
             }
             currentUserRef.current = user
             setCurrentUser(user)
-            nav('canvas', user)
+            const isAdmin = user.role === 'admin' || isOwnerEmail(user.email)
+            nav(isAdmin ? 'admin' : 'canvas', user)
           }}
         />
       )}
@@ -476,7 +490,8 @@ export default function PixelWorldApp({
             }
             currentUserRef.current = user
             setCurrentUser(user)
-            nav('canvas', user)
+            const isAdmin = user.role === 'admin' || isOwnerEmail(user.email)
+            nav(isAdmin ? 'admin' : 'canvas', user)
           }}
         />
       )}

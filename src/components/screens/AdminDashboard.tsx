@@ -38,7 +38,7 @@ import {
 import type { Screen } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { previewAuthorizationHeaders } from '@/lib/session'
-import { ADMIN_EMAILS } from '@/constants/auth'
+import { ADMIN_EMAILS, isOwnerEmail } from '@/constants/auth'
 
 interface AdminUser {
   id: string | number
@@ -360,7 +360,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
   const filteredUsers = users.filter((u) => {
     const match = (u.email + u.firstName + u.lastName + u.company).toLowerCase().includes(searchQuery.toLowerCase())
     if (activePage === 'advertisers') {
-      return match && u.role !== 'admin' && u.role !== 'super-admin'
+      return match && u.role !== 'admin' && u.role !== 'super-admin' && !isOwnerEmail(u.email)
     }
     return match
   })
@@ -414,10 +414,10 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
 
         <div className="p-3 border-t border-black/5 space-y-1">
           <button
-            onClick={() => onNavigate('dashboard')}
+            onClick={() => onNavigate('admin-canvas')}
             className="w-full flex items-center gap-3 px-4 py-2 rounded-xl text-sm font-['Outfit'] text-muted-foreground hover:text-foreground hover:bg-black/4 transition-all cursor-pointer"
           >
-            <LogOut size={16} /> Advertiser App
+            <Grid3X3 size={16} /> Canvas Space Control
           </button>
           <button
             onClick={() => onNavigate('canvas')}
@@ -473,10 +473,10 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
               <Shield size={14} /> Moderation Queue ({stats.pendingReviews})
             </button>
             <button
-              onClick={() => onNavigate('dashboard')}
-              className="px-3.5 py-1.5 rounded-xl bg-black/5 hover:bg-black/8 text-foreground text-xs font-['Outfit'] font-semibold cursor-pointer"
+              onClick={() => onNavigate('admin-canvas')}
+              className="px-3.5 py-1.5 rounded-xl bg-[#6C5FE6]/10 hover:bg-[#6C5FE6]/20 text-[#6C5FE6] text-xs font-['Outfit'] font-semibold cursor-pointer"
             >
-              Advertiser View →
+              Manage Slots →
             </button>
           </div>
         </header>
@@ -637,7 +637,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                       />
                     </div>
                     <div className="text-xs font-['JetBrains_Mono'] text-muted-foreground">
-                      Showing {filteredUsers.length} of {users.length} accounts
+                      Showing {filteredUsers.length} {activePage === 'advertisers' ? 'advertisers' : 'accounts'}
                     </div>
                   </div>
 
@@ -660,16 +660,28 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                             </td>
                           </tr>
                         ) : (
-                          filteredUsers.map((u) => (
+                          filteredUsers.map((u) => {
+                            const isAdminRow = u.role === 'super-admin' || u.role === 'admin' || isOwnerEmail(u.email)
+                            return (
                             <tr key={u.id} className="hover:bg-black/2 transition-colors">
                               <td className="py-4 px-6">
                                 <div className="font-semibold text-foreground">
-                                  {u.firstName || u.lastName ? `${u.firstName} ${u.lastName}`.trim() : 'Advertiser User'}
+                                  {u.firstName || u.lastName
+                                    ? `${u.firstName} ${u.lastName}`.trim()
+                                    : isAdminRow
+                                      ? 'Platform Admin'
+                                      : 'Advertiser User'}
                                 </div>
                                 <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">{u.email}</div>
                               </td>
                               <td className="py-4 px-6 text-foreground font-medium">
-                                {u.company || 'Direct Advertiser'}
+                                {isAdminRow ? (
+                                  <span className="text-xs font-['JetBrains_Mono'] text-[#6C5FE6]">
+                                    PixelWord Administration
+                                  </span>
+                                ) : (
+                                  u.company || 'Direct Advertiser'
+                                )}
                               </td>
                               <td className="py-4 px-6">
                                 <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold font-['Outfit'] ${
@@ -691,7 +703,8 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                                 </span>
                               </td>
                             </tr>
-                          ))
+                            )
+                          })
                         )}
                       </tbody>
                     </table>

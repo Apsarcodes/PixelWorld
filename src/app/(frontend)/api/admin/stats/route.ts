@@ -70,14 +70,16 @@ export async function GET(request: Request) {
       }),
     ])
 
+    const isAdminAccount = (u: any) => u.role === 'admin' || isOwnerEmail(u.email)
     const totalUsers = usersResult.totalDocs || 0
+    const activeAdvertisers = usersResult.docs.filter((u: any) => !isAdminAccount(u)).length
     const serializedUsers = usersResult.docs.map((u: any) => ({
       id: u.id,
       email: u.email,
       firstName: u.firstName || '',
       lastName: u.lastName || '',
-      company: u.company || '',
-      role: isOwnerEmail(u.email) ? 'super-admin' : u.role || 'advertiser',
+      company: isAdminAccount(u) ? 'Platform Administration' : u.company || '',
+      role: isOwnerEmail(u.email) ? 'super-admin' : u.role || 'user',
       createdAt: u.createdAt,
     }))
 
@@ -223,7 +225,7 @@ export async function GET(request: Request) {
       updatedAt: new Date().toISOString(),
       stats: {
         totalUsers,
-        activeAdvertisers: totalUsers,
+        activeAdvertisers,
         totalCampaigns,
         activeCampaigns,
         pendingReviews,

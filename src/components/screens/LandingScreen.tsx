@@ -27,6 +27,7 @@ import { WorldMap } from '@/components/common/WorldMap'
 import { LandingCanvasPreview } from '@/components/common/LandingCanvasPreview'
 import { CITY_SEO_DATA, PIXELWORD_FAQS } from '@/lib/seo'
 import { SIZE_CONFIGS, type SizeCategory } from '@/lib/pricing'
+import { isOwnerEmail } from '@/constants/auth'
 
 export function LandingScreen({
   onNavigate,
@@ -106,14 +107,23 @@ export function LandingScreen({
         <div className="flex items-center gap-2.5 sm:gap-3">
           {user ? (
             <>
+              {user.role === 'admin' || isOwnerEmail(user.email) ? (
+                <button
+                  onClick={() => onNavigate('admin')}
+                  className="hidden sm:inline-block text-xs sm:text-sm font-['Outfit'] font-semibold text-[#6C5FE6] hover:underline px-2 cursor-pointer"
+                >
+                  Admin Panel
+                </button>
+              ) : (
+                <button
+                  onClick={() => onNavigate('dashboard')}
+                  className="hidden sm:inline-block text-xs sm:text-sm font-['Outfit'] font-semibold text-[#6C5FE6] hover:underline px-2 cursor-pointer"
+                >
+                  My Campaigns
+                </button>
+              )}
               <button
-                onClick={() => onNavigate('dashboard')}
-                className="hidden sm:inline-block text-xs sm:text-sm font-['Outfit'] font-semibold text-[#6C5FE6] hover:underline px-2"
-              >
-                My Campaigns
-              </button>
-              <button
-                onClick={() => onNavigate(user.role === 'admin' ? 'admin' : 'profile')}
+                onClick={() => onNavigate(user.role === 'admin' || isOwnerEmail(user.email) ? 'admin' : 'profile')}
                 className="px-3 py-1.5 rounded-xl border border-black/8 bg-card text-foreground text-xs sm:text-sm font-['Outfit'] font-semibold hover:bg-black/5 transition-all shadow-sm"
               >
                 {user.firstName || 'My Account'}
