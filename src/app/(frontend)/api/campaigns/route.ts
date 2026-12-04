@@ -276,3 +276,149 @@ export async function POST(request: Request) {
     return Response.json({ error: message }, { status: 400 })
   }
 }
+
+export async function DELETE(request: Request) {
+  try {
+    const user = await appAuth.payloadUser(request)
+    if (!user) {
+      return Response.json({ error: 'Please sign in to delete a campaign.' }, { status: 401 })
+    }
+
+    const ip = getClientIp(request)
+    const rateLimit = checkRateLimit(`campaigns_delete:${user.id}_${ip}`, { limit: 30, windowMs: 60000 })
+    if (!rateLimit.success) {
+      return Response.json({ error: 'Too many delete requests. Please wait a moment.' }, { status: 429 })
+    }
+
+    const url = new URL(request.url)
+    let id: string | number | null = url.searchParams.get('id')
+    if (!id) {
+      try {
+        const body = (await request.json()) as { id?: string | number }
+        if (body?.id !== undefined && body?.id !== null) {
+          id = body.id
+        }
+      } catch {
+        // Optional body
+      }
+    }
+
+    if (!id) {
+      return Response.json({ error: 'Campaign id is required.' }, { status: 400 })
+    }
+
+    const payload = await getPayloadClient()
+
+    // Enforce user/org access before modifying any related records
+    let existing: Campaign | null = null
+    try {
+      existing = await payload.findByID({
+        collection: 'campaigns',
+        id,
+        overrideAccess: false,
+        user,
+        draft: true,
+      })
+    } catch {
+      existing = null
+    }
+
+    if (!existing) {
+      return Response.json({ error: 'Campaign not found or you do not have permission to delete it.' }, { status: 404 })
+    }
+
+    // Release any inventory slots referencing this campaign so they return to available
+    try {
+      const slots = await payload.find({
+        collection: 'inventory-slots' as any,
+        where: { activeCampaign: { equals: existing.id } },
+        limit: 50,
+        overrideAccess: true,
+      })
+      for (const slot of slots.docs as any[]) {
+        await payload.update({
+          collection: 'inventory-slots' as any,
+          id: slot.id,
+          data: {
+            status: 'available',
+            activeCampaign: null,
+            reservedBy: null,
+            reservedUntil: null,
+          },
+          overrideAccess: true,
+        })
+      }
+    } catch (slotErr) {
+      console.warn('[Campaign Delete] Slot release note:', slotErr)
+    }
+
+    // Remove dependent reservations and unlink historical billing references
+    try {
+      const reservations = await payload.find({
+        collection: 'reservations' as any,
+        where: { campaign: { equals: existing.id } },
+        limit: 50,
+        overrideAccess: true,
+      })
+      for (const resv of reservations.docs as any[]) {
+        await payload.delete({
+          collection: 'reservations' as any,
+          id: resv.id,
+          overrideAccess: true,
+        })
+      }
+    } catch (resErr) {
+      console.warn('[Campaign Delete] Reservation cleanup note:', resErr)
+    }
+
+    for (const col of ['payments', 'invoices'] as const) {
+      try {
+        const linked = await payload.find({
+          collection: col as any,
+          where: { campaign: { equals: existing.id } },
+          limit: 50,
+          overrideAccess: true,
+        })
+        for (const doc of linked.docs as any[]) {
+          await payload.update({
+            collection: col as any,
+            id: doc.id,
+            data: { campaign: null },
+            overrideAccess: true,
+          })
+        }
+      } catch {}
+    }
+
+    await payload.delete({
+      collection: 'campaigns',
+      id: existing.id,
+      overrideAccess: false,
+      user,
+    })
+
+    try {
+      await payload.create({
+        collection: 'audit-logs' as any,
+        data: {
+          actorType: 'user',
+          actorId: String(user.id),
+          actorEmail: user.email,
+          action: 'campaign.deleted',
+          resourceType: 'campaign',
+          resourceId: String(existing.id),
+          ipAddress: ip,
+          changes: { name: existing.name, status: existing._status },
+          status: 'success',
+        },
+        overrideAccess: true,
+      })
+    } catch {}
+
+    return Response.json({ ok: true, deletedId: existing.id })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to delete campaign.'
+    console.error('[Campaign Delete Error]', error)
+    return Response.json({ error: message }, { status: 400 })
+  }
+}

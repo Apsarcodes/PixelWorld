@@ -44,6 +44,7 @@ export function DashboardScreen({
   onNavigate,
   campaigns,
   onOpenCampaign,
+  onCampaignDeleted,
   user,
   onLogout,
   onUserUpdated,
@@ -51,6 +52,7 @@ export function DashboardScreen({
   onNavigate: (s: Screen) => void
   campaigns: StoredCampaign[]
   onOpenCampaign: (campaign: StoredCampaign) => void
+  onCampaignDeleted?: (id: string | number) => void
   user?: AppUser | null
   onLogout?: () => void
   onUserUpdated?: (user: AppUser) => void
@@ -58,6 +60,9 @@ export function DashboardScreen({
   const [activePage, setActivePage] = useState('overview')
   const [campaignSearch, setCampaignSearch] = useState('')
   const [campaignFilter, setCampaignFilter] = useState<'all' | 'published' | 'draft'>('all')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | number | null>(null)
+  const [deletingId, setDeletingId] = useState<string | number | null>(null)
+  const [deleteError, setDeleteError] = useState('')
 
   // Profile Form State
   const [firstName, setFirstName] = useState(user?.firstName || '')
@@ -206,6 +211,30 @@ export function DashboardScreen({
   const draftCount = campaigns.filter((c) => c.status === 'draft').length
   const totalImpressions = analyticsTotals.impressions
   const totalClicks = analyticsTotals.clicks
+
+  const handleDeleteCampaign = async (campaign: StoredCampaign) => {
+    if (deletingId) return
+    setDeleteError('')
+    setDeletingId(campaign.id)
+    try {
+      const res = await fetch(`/api/campaigns?id=${encodeURIComponent(String(campaign.id))}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: previewAuthorizationHeaders(),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to delete campaign.')
+      }
+      setConfirmDeleteId(null)
+      onCampaignDeleted?.(campaign.id)
+      void fetchRealtimeAnalytics(true)
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Unable to delete campaign.')
+    } finally {
+      setDeletingId(null)
+    }
+  }
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -398,9 +427,42 @@ export function DashboardScreen({
                           <div className="font-['Outfit'] font-bold text-sm text-foreground truncate">{c.name}</div>
                           <div className="text-xs text-muted-foreground font-['Inter'] mt-0.5">{c.brandName} · {c.city || 'Chennai'}</div>
                         </div>
-                        <div className="flex items-center justify-between mt-3 pt-2 border-t border-black/4">
+                        <div className="flex items-center justify-between mt-3 pt-2 border-t border-black/4 gap-2">
                           <Badge color={c.status === 'published' ? 'teal' : 'purple'}>{c.status}</Badge>
-                          <span className="text-xs text-[#6C5FE6] font-['Outfit'] font-bold">Open →</span>
+                          <div className="flex items-center gap-2">
+                            {confirmDeleteId === c.id ? (
+                              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === c.id}
+                                  onClick={() => void handleDeleteCampaign(c)}
+                                  className="px-2 py-0.5 rounded bg-red-600 text-white text-[11px] font-['Outfit'] font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  {deletingId === c.id ? 'Deleting...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-1.5 py-0.5 rounded bg-black/5 text-muted-foreground text-[11px] font-['Outfit'] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                title="Delete ad"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setConfirmDeleteId(c.id)
+                                }}
+                                className="p-1 rounded-lg text-muted-foreground hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                            <span className="text-xs text-[#6C5FE6] font-['Outfit'] font-bold">Open →</span>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -413,6 +475,11 @@ export function DashboardScreen({
           {/* TAB 2: CAMPAIGNS */}
           {activePage === 'campaigns' && (
             <div className="space-y-6">
+              {deleteError && (
+                <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 text-xs font-['Outfit'] font-semibold flex items-center gap-2">
+                  <AlertTriangle size={14} /> {deleteError}
+                </div>
+              )}
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
                   {(['all', 'published', 'draft'] as const).map((filter) => (
@@ -484,12 +551,41 @@ export function DashboardScreen({
                             {c.startsAt ? new Date(c.startsAt).toLocaleDateString('en-IN') : 'Now'} → {c.endsAt ? new Date(c.endsAt).toLocaleDateString('en-IN') : '30D'}
                           </td>
                           <td className="px-6 py-3">
-                            <button
-                              onClick={() => onOpenCampaign(c)}
-                              className="px-3 py-1 rounded-lg bg-[#6C5FE6]/10 text-[#6C5FE6] text-xs font-['Outfit'] font-bold hover:bg-[#6C5FE6]/20 cursor-pointer"
-                            >
-                              Edit / Preview
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => onOpenCampaign(c)}
+                                className="px-3 py-1 rounded-lg bg-[#6C5FE6]/10 text-[#6C5FE6] text-xs font-['Outfit'] font-bold hover:bg-[#6C5FE6]/20 cursor-pointer"
+                              >
+                                Edit / Preview
+                              </button>
+                              {confirmDeleteId === c.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === c.id}
+                                    onClick={() => void handleDeleteCampaign(c)}
+                                    className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-['Outfit'] font-bold hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                                  >
+                                    {deletingId === c.id ? 'Deleting...' : 'Confirm Delete'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="px-2 py-1 rounded-lg bg-black/5 text-muted-foreground text-xs font-['Outfit'] font-semibold cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(c.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/10 text-red-600 text-xs font-['Outfit'] font-bold hover:bg-red-500/20 cursor-pointer"
+                                >
+                                  <Trash2 size={12} /> Delete
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -543,12 +639,33 @@ export function DashboardScreen({
                           <span className="text-[#00A882] font-bold">{c.status === 'published' ? 'Broadcasting Live' : 'Pending Payment'}</span>
                         </div>
                       </div>
-                      <button
-                        onClick={() => onNavigate('canvas')}
-                        className="w-full py-2 rounded-xl border border-black/8 hover:bg-black/3 text-xs font-['Outfit'] font-bold text-foreground transition-all cursor-pointer"
-                      >
-                        View Slot on Canvas →
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => onNavigate('canvas')}
+                          className="flex-1 py-2 rounded-xl border border-black/8 hover:bg-black/3 text-xs font-['Outfit'] font-bold text-foreground transition-all cursor-pointer"
+                        >
+                          View Slot →
+                        </button>
+                        {confirmDeleteId === c.id ? (
+                          <button
+                            type="button"
+                            disabled={deletingId === c.id}
+                            onClick={() => void handleDeleteCampaign(c)}
+                            className="px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-['Outfit'] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {deletingId === c.id ? '...' : 'Confirm'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(c.id)}
+                            title="Delete ad & release slot"
+                            className="p-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 transition-all cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

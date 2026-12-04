@@ -76,9 +76,7 @@ export default function PixelWorldApp({
         return saved
       }
     }
-    return initialUser
-      ? (initialUser.role === 'admin' || isOwnerEmail(initialUser.email) ? 'admin' : 'canvas')
-      : 'landing'
+    return initialUser ? 'canvas' : 'landing'
   })
 
   const [selectedCity, setSelectedCity] = useState<string>(() => {
@@ -221,8 +219,13 @@ export default function PixelWorldApp({
           if (typeof window !== 'undefined' && !initialScreen) {
             const urlScreen = new URLSearchParams(window.location.search).get('screen') as Screen
             const saved = localStorage.getItem('pixelworld_active_screen') as Screen
+            const userIsAdmin = result.user.role === 'admin' || isOwnerEmail(result.user.email)
             if (!urlScreen && saved && saved !== 'login' && saved !== 'signup') {
-              setScreen(saved)
+              if (saved.startsWith('admin') && !userIsAdmin) {
+                setScreen('dashboard')
+              } else {
+                setScreen(saved)
+              }
             }
           }
         } else {
@@ -297,14 +300,11 @@ export default function PixelWorldApp({
       }
     } else {
       const isAdmin = activeUser.role === 'admin' || isOwnerEmail(activeUser.email)
-      if (isAdmin) {
-        if (nextScreen === 'create-ad' || nextScreen === 'checkout') {
-          resolvedScreen = 'admin-canvas'
-        }
-      } else if (
-        nextScreen === 'admin' ||
-        nextScreen === 'admin-mod' ||
-        nextScreen === 'admin-canvas'
+      if (
+        !isAdmin &&
+        (nextScreen === 'admin' ||
+          nextScreen === 'admin-mod' ||
+          nextScreen === 'admin-canvas')
       ) {
         resolvedScreen = 'dashboard'
       }
@@ -427,6 +427,12 @@ export default function PixelWorldApp({
           onNavigate={nav}
           campaigns={campaigns}
           onOpenCampaign={openCampaign}
+          onCampaignDeleted={(deletedId) => {
+            setCampaigns((curr) => curr.filter((item) => String(item.id) !== String(deletedId)))
+            if (activeCampaign && String(activeCampaign.id) === String(deletedId)) {
+              setActiveCampaign(null)
+            }
+          }}
           user={currentUser}
           onLogout={logout}
           onUserUpdated={(updatedUser) => {
@@ -457,8 +463,7 @@ export default function PixelWorldApp({
             }
             currentUserRef.current = user
             setCurrentUser(user)
-            const isAdmin = user.role === 'admin' || isOwnerEmail(user.email)
-            nav(isAdmin ? 'admin' : 'canvas', user)
+            nav('canvas', user)
           }}
         />
       )}
@@ -471,8 +476,7 @@ export default function PixelWorldApp({
             }
             currentUserRef.current = user
             setCurrentUser(user)
-            const isAdmin = user.role === 'admin' || isOwnerEmail(user.email)
-            nav(isAdmin ? 'admin' : 'canvas', user)
+            nav('canvas', user)
           }}
         />
       )}
