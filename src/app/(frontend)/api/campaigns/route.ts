@@ -6,6 +6,7 @@ import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isAllowedImageMimeType, sanitizeString } from '@/lib/security'
 import { ensureUserOrganization } from '@/lib/organization'
+import { sendCampaignDeletedEmail } from '@/lib/email/resend'
 import type { Campaign } from '@/payload-types'
 
 const CTA_VALUES = [
@@ -396,6 +397,12 @@ export async function DELETE(request: Request) {
       overrideAccess: false,
       user,
     })
+
+    sendCampaignDeletedEmail({
+      to: user.email,
+      customerName: (user as any).firstName || user.email.split('@')[0],
+      campaignName: existing.name || `Campaign #${existing.id}`,
+    }).catch(() => {})
 
     try {
       await payload.create({

@@ -3,6 +3,7 @@ import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isStrongPassword, isValidEmail, sanitizeString } from '@/lib/security'
 import { ensureUserOrganization } from '@/lib/organization'
+import { sendWelcomeEmail } from '@/lib/email/resend'
 
 const accountTypes = new Set(['advertiser', 'business', 'agency'])
 const categoryValues = [
@@ -112,6 +113,7 @@ export async function POST(request: Request) {
     }
 
     const result = await appAuth.login(email, password)
+    sendWelcomeEmail({ to: email, firstName }).catch(() => {})
     return Response.json(
       {
         user: result.user,

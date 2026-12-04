@@ -1,6 +1,7 @@
 import { appAuth } from '@/lib/app-auth'
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
+import { sendPasswordChangedEmail } from '@/lib/email/resend'
 
 export async function POST(request: Request) {
   try {
@@ -83,6 +84,11 @@ export async function POST(request: Request) {
         overrideAccess: true,
       })
     } catch {}
+
+    sendPasswordChangedEmail({
+      to: user.email,
+      firstName: (user as any).firstName,
+    }).catch(() => {})
 
     return Response.json({ ok: true, message: 'Password updated successfully.' })
   } catch (error) {

@@ -4,6 +4,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isOwnerEmail } from '@/constants/auth'
 import { finalizeVerifiedPaymentSettlement } from '@/lib/payments/settlement'
 import { sanitizeString } from '@/lib/security'
+import { sendPaymentRejectedEmail } from '@/lib/email/resend'
 
 export async function POST(request: Request) {
   try {
@@ -128,6 +129,29 @@ export async function POST(request: Request) {
           overrideAccess: true,
         })
       } catch {}
+    }
+
+    let rejectEmail =
+      (paymentDoc.user && typeof paymentDoc.user === 'object' ? paymentDoc.user.email : null) ||
+      meta.customerEmail
+    let rejectName =
+      (paymentDoc.user && typeof paymentDoc.user === 'object' ? paymentDoc.user.firstName : null) || ''
+    if (!rejectEmail && recipientUserId) {
+      try {
+        const u = (await payload.findByID({ collection: 'users', id: recipientUserId, overrideAccess: true })) as any
+        rejectEmail = u?.email
+        rejectName = u?.firstName || ''
+      } catch {}
+    }
+    if (rejectEmail) {
+      sendPaymentRejectedEmail({
+        to: rejectEmail,
+        customerName: rejectName || rejectEmail.split('@')[0],
+        paymentId: paymentDoc.paymentId,
+        utr: paymentDoc.transactionHash || meta.utr,
+        amount: Number(paymentDoc.amount) || 0,
+        reason: note || undefined,
+      }).catch(() => {})
     }
 
     try {

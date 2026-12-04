@@ -24,6 +24,7 @@ import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UICompo
 import { CreativeImage } from '@/components/common/CreativeImage'
 import { previewAuthorizationHeaders, savePreviewSession } from '@/lib/session'
 import { calculateDynamicPrice, validateIndianGstin } from '@/lib/pricing'
+import { printGstInvoicePdf } from '@/lib/invoice-pdf'
 
 export function CheckoutScreen({
   onNavigate,
@@ -503,9 +504,34 @@ export function CheckoutScreen({
                   <span>₹{(paymentDetails?.amount ?? pricing.totalAmount).toLocaleString('en-IN')}</span>
                 </div>
               </div>
-              <div className="flex gap-3 pt-2 print:hidden">
-                <PrimaryBtn className="flex-1 justify-center" onClick={() => window.print()}>
-                  <Printer size={15} /> Print / Save PDF
+              <div className="flex gap-3 pt-2">
+                <PrimaryBtn
+                  className="flex-1 justify-center"
+                  onClick={() =>
+                    printGstInvoicePdf({
+                      invoiceNumber: paymentDetails?.orderId || 'INV-PIXELWORD',
+                      orderId: paymentDetails?.orderId,
+                      issueDate: new Date().toLocaleDateString('en-IN'),
+                      status: 'PAID',
+                      customerName:
+                        user?.company ||
+                        `${user?.firstName || ''} ${user?.lastName || ''}`.trim() ||
+                        'Advertiser',
+                      customerEmail: user?.email || 'customer@pixelword.in',
+                      customerGstin: gstin ? gstin.toUpperCase() : undefined,
+                      campaignName: campaign?.name || campaign?.brandName || 'Digital Ad Placement',
+                      city: pricing.city,
+                      dimensions: pricing.dimensions,
+                      durationDays: pricing.durationDays,
+                      utr: utrNumber || submittedUtr || undefined,
+                      subtotalDisplay: `₹${(paymentDetails?.subtotal ?? pricing.subtotal).toLocaleString('en-IN')}`,
+                      gstDisplay: `₹${(paymentDetails?.gstAmount ?? pricing.gstAmount).toLocaleString('en-IN')}`,
+                      totalDisplay: `₹${(paymentDetails?.amount ?? pricing.totalAmount).toLocaleString('en-IN')}`,
+                      totalNumeric: paymentDetails?.amount ?? pricing.totalAmount,
+                    })
+                  }
+                >
+                  <Printer size={15} /> Download / Print Clean A4 PDF
                 </PrimaryBtn>
               </div>
             </div>

@@ -1,6 +1,7 @@
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { consumeResetToken } from '@/lib/otp-store'
+import { sendPasswordChangedEmail } from '@/lib/email/resend'
 
 export async function POST(request: Request) {
   try {
@@ -49,6 +50,11 @@ export async function POST(request: Request) {
         password: newPassword,
       },
     })
+
+    sendPasswordChangedEmail({
+      to: user.email,
+      firstName: (user as any).firstName,
+    }).catch(() => {})
 
     return Response.json({
       ok: true,

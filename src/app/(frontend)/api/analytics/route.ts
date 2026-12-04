@@ -159,19 +159,29 @@ export async function GET(request: Request) {
         const matchedPayment = paymentsResult.docs.find(
           (p: any) => String(p.id) === String(linkedPaymentId),
         ) as any
+        const invCampaign =
+          typeof inv.campaign === 'object' && inv.campaign ? inv.campaign : null
         return {
           id: inv.invoiceNumber,
           campaign:
-            (typeof inv.campaign === 'object' && inv.campaign?.name) || `Invoice ${inv.invoiceNumber}`,
+            (invCampaign && invCampaign.name) ||
+            matchedPayment?.metadata?.campaignName ||
+            `Invoice ${inv.invoiceNumber}`,
           date: inv.issuedAt ? new Date(inv.issuedAt).toLocaleDateString('en-IN') : 'Recent',
           subtotal: `₹${(Number(inv.amount) || 0).toLocaleString('en-IN')}`,
           gst: `₹${(Number(inv.tax) || 0).toLocaleString('en-IN')}`,
           amount: `₹${(Number(inv.totalAmount) || 0).toLocaleString('en-IN')}`,
+          totalNumeric: Number(inv.totalAmount) || 0,
           status: inv.status,
           gstin: matchedPayment?.metadata?.gstin || '',
           utr: matchedPayment?.transactionHash || matchedPayment?.metadata?.utr || '',
           orderId: matchedPayment?.metadata?.orderId || '',
           city: matchedPayment?.metadata?.city || '',
+          durationDays: matchedPayment?.metadata?.days || undefined,
+          dimensions:
+            invCampaign?.width && invCampaign?.height
+              ? `${invCampaign.width} × ${invCampaign.height} px`
+              : '',
         }
       }),
       notifications: notificationsResult.docs.map((n: any) => ({

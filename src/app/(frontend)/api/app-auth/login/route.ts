@@ -1,6 +1,7 @@
 import { appAuth, isEmbeddedPreviewRuntime } from '@/lib/app-auth'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isValidEmail } from '@/lib/security'
+import { sendLoginAlertEmail } from '@/lib/email/resend'
 
 export async function POST(request: Request) {
   try {
@@ -27,6 +28,11 @@ export async function POST(request: Request) {
     }
 
     const result = await appAuth.login(email, password)
+    sendLoginAlertEmail({
+      to: email,
+      firstName: result.user?.firstName,
+      ipAddress: ip,
+    }).catch(() => {})
     return Response.json({
       user: result.user,
       token: result.token,

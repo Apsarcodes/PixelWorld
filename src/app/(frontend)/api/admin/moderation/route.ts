@@ -3,6 +3,7 @@ import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { sanitizeString } from '@/lib/security'
 import { isOwnerEmail } from '@/constants/auth'
+import { sendCampaignModerationEmail } from '@/lib/email/resend'
 
 function checkIsAdmin(user: any): boolean {
   if (!user) return false
@@ -124,6 +125,7 @@ export async function POST(request: Request) {
       collection: 'campaigns',
       id: campaignId,
       draft: true,
+      depth: 1,
       overrideAccess: true,
     })) as any
 
@@ -184,6 +186,37 @@ export async function POST(request: Request) {
         },
         overrideAccess: true,
       }).catch(() => {})
+
+      let ownerEmail =
+        campaignDoc.createdBy && typeof campaignDoc.createdBy === 'object'
+          ? campaignDoc.createdBy.email
+          : undefined
+      let ownerName =
+        campaignDoc.createdBy && typeof campaignDoc.createdBy === 'object'
+          ? campaignDoc.createdBy.firstName
+          : undefined
+
+      if (!ownerEmail) {
+        try {
+          const ownerDoc = (await payload.findByID({
+            collection: 'users',
+            id: ownerId,
+            overrideAccess: true,
+          })) as any
+          ownerEmail = ownerDoc?.email
+          ownerName = ownerDoc?.firstName
+        } catch {}
+      }
+
+      if (ownerEmail) {
+        sendCampaignModerationEmail({
+          to: ownerEmail,
+          customerName: ownerName || ownerEmail.split('@')[0],
+          campaignName: campaignDoc.name || `Campaign #${campaignId}`,
+          action,
+          reason: reason || undefined,
+        }).catch(() => {})
+      }
     }
 
     // 4. Audit log

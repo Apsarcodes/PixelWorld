@@ -10,6 +10,7 @@ import {
 } from '@/lib/payments/settlement'
 import { sanitizeString } from '@/lib/security'
 import { validateIndianGstin } from '@/lib/pricing'
+import { sendPaymentPendingReceiptEmail } from '@/lib/email/resend'
 
 export async function POST(request: Request) {
   try {
@@ -226,7 +227,7 @@ export async function POST(request: Request) {
       }
     }
 
-    // Notify user that UTR was submitted and awaits verification
+    // Notify user that UTR was submitted and awaits verification (in-app + email receipt)
     try {
       await payload.create({
         collection: 'notifications' as any,
@@ -241,6 +242,20 @@ export async function POST(request: Request) {
         overrideAccess: true,
       })
     } catch {}
+
+    sendPaymentPendingReceiptEmail({
+      to: user.email,
+      customerName: (user as any).firstName || user.email.split('@')[0],
+      orderId,
+      utr,
+      campaignName,
+      city,
+      days,
+      subtotal,
+      gstAmount,
+      totalAmount,
+      gstin: gstinCheck.gstin,
+    }).catch(() => {})
 
     // Audit log
     try {

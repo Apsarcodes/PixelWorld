@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import { isOwnerEmail } from '@/constants/auth'
 import { previewAuthorizationHeaders } from '@/lib/session'
+import { printGstInvoicePdf } from '@/lib/invoice-pdf'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -121,11 +122,14 @@ export function DashboardScreen({
       subtotal: string
       gst: string
       amount: string
+      totalNumeric?: number
       status: string
       gstin?: string
       utr?: string
       orderId?: string
       city?: string
+      durationDays?: number
+      dimensions?: string
     }>
   >([])
   const [selectedInvoice, setSelectedInvoice] = useState<{
@@ -135,11 +139,14 @@ export function DashboardScreen({
     subtotal: string
     gst: string
     amount: string
+    totalNumeric?: number
     status: string
     gstin?: string
     utr?: string
     orderId?: string
     city?: string
+    durationDays?: number
+    dimensions?: string
   } | null>(null)
   const [isRefreshingAnalytics, setIsRefreshingAnalytics] = useState(false)
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('')
@@ -1198,12 +1205,35 @@ export function DashboardScreen({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-2 print:hidden">
+            <div className="flex items-center justify-between gap-3 pt-2">
               <span className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground">
                 Settled via UPI (rafimmedia-1@oksbi)
               </span>
-              <PrimaryBtn small onClick={() => window.print()}>
-                <Printer size={14} /> Print / Save PDF
+              <PrimaryBtn
+                small
+                onClick={() =>
+                  printGstInvoicePdf({
+                    invoiceNumber: selectedInvoice.id,
+                    orderId: selectedInvoice.orderId,
+                    issueDate: selectedInvoice.date,
+                    status: selectedInvoice.status,
+                    customerName:
+                      company || `${firstName} ${lastName}`.trim() || user?.email || 'Advertiser',
+                    customerEmail: user?.email || '',
+                    customerGstin: selectedInvoice.gstin || undefined,
+                    campaignName: selectedInvoice.campaign,
+                    city: selectedInvoice.city || undefined,
+                    dimensions: selectedInvoice.dimensions || undefined,
+                    durationDays: selectedInvoice.durationDays,
+                    utr: selectedInvoice.utr || undefined,
+                    subtotalDisplay: selectedInvoice.subtotal,
+                    gstDisplay: selectedInvoice.gst,
+                    totalDisplay: selectedInvoice.amount,
+                    totalNumeric: selectedInvoice.totalNumeric,
+                  })
+                }
+              >
+                <Printer size={14} /> Download / Print A4 PDF
               </PrimaryBtn>
             </div>
           </div>

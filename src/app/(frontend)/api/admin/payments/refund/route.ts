@@ -2,6 +2,7 @@ import { appAuth } from '@/lib/app-auth'
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isOwnerEmail } from '@/constants/auth'
+import { sendPaymentRefundedEmail } from '@/lib/email/resend'
 
 export async function POST(request: Request) {
   try {
@@ -145,6 +146,28 @@ export async function POST(request: Request) {
       } catch (notifErr) {
         console.warn('[Admin Refund] Notification creation note:', notifErr)
       }
+    }
+
+    let refundEmail =
+      (paymentDoc.user && typeof paymentDoc.user === 'object' ? paymentDoc.user.email : null) ||
+      paymentDoc.metadata?.customerEmail
+    let refundName =
+      (paymentDoc.user && typeof paymentDoc.user === 'object' ? paymentDoc.user.firstName : null) || ''
+    if (!refundEmail && recipientUserId) {
+      try {
+        const u = (await payload.findByID({ collection: 'users', id: recipientUserId, overrideAccess: true })) as any
+        refundEmail = u?.email
+        refundName = u?.firstName || ''
+      } catch {}
+    }
+    if (refundEmail) {
+      sendPaymentRefundedEmail({
+        to: refundEmail,
+        customerName: refundName || refundEmail.split('@')[0],
+        paymentId: paymentDoc.paymentId || String(paymentDoc.id),
+        amount: Number(paymentDoc.amount) || 0,
+        reason,
+      }).catch(() => {})
     }
 
     return Response.json({
