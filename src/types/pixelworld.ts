@@ -80,6 +80,7 @@ export interface CanvasTile {
   price?: number
   size?: 'small' | 'medium' | 'large' | 'premium'
   adTitle?: string
+  creativeUrl?: string
   location?: string
   phone?: string
   website?: string

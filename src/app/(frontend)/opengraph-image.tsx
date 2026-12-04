@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { ImageResponse } from 'next/og'
 
 export const dynamic = 'force-static'
@@ -5,7 +7,18 @@ export const alt = 'PixelWord — Location-Based Digital Advertising Marketplace
 export const size = { width: 1200, height: 630 }
 export const contentType = 'image/png'
 
+function getBrandIconDataUri(): string | null {
+  try {
+    const iconPath = path.join(process.cwd(), 'public', 'pixelword-icon.png')
+    const data = fs.readFileSync(iconPath)
+    return `data:image/png;base64,${data.toString('base64')}`
+  } catch {
+    return null
+  }
+}
+
 export default function OpenGraphImage() {
+  const iconDataUri = getBrandIconDataUri()
   return new ImageResponse(
     (
       <div
@@ -23,22 +36,31 @@ export default function OpenGraphImage() {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <div
-              style={{
-                width: 56,
-                height: 56,
-                borderRadius: 16,
-                background: 'linear-gradient(135deg, #6C5FE6 0%, #00A882 100%)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#FFFFFF',
-                fontSize: 26,
-                fontWeight: 900,
-              }}
-            >
-              PW
-            </div>
+            {iconDataUri ? (
+              <img
+                src={iconDataUri}
+                width={56}
+                height={56}
+                style={{ width: 56, height: 56, borderRadius: 14 }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                  background: 'linear-gradient(135deg, #6C5FE6 0%, #00A882 100%)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#FFFFFF',
+                  fontSize: 26,
+                  fontWeight: 900,
+                }}
+              >
+                PW
+              </div>
+            )}
             <div style={{ display: 'flex', fontSize: 34, fontWeight: 900 }}>
               <span style={{ color: '#6C5FE6' }}>Pixel</span>
               <span style={{ color: '#0F1117' }}>Word</span>

@@ -3,6 +3,12 @@ import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isOwnerEmail } from '@/constants/auth'
 
+function normalizeCityKey(raw: string): string {
+  const clean = raw.toLowerCase().replace(/\s+ncr$/i, '').trim()
+  if (clean === 'bengaluru') return 'bangalore'
+  return clean
+}
+
 export async function GET(request: Request) {
   try {
     const ip = getClientIp(request)
@@ -49,7 +55,7 @@ export async function GET(request: Request) {
         depth: 1,
         sort: '-createdAt',
       }),
-      payload.find({ collection: 'inventory-slots' as any, limit: 200, overrideAccess: true }),
+      payload.find({ collection: 'inventory-slots' as any, limit: 5000, depth: 1, overrideAccess: true }),
       payload.find({ collection: 'cities' as any, limit: 20, overrideAccess: true }),
       payload.find({
         collection: 'audit-logs' as any,
@@ -108,22 +114,58 @@ export async function GET(request: Request) {
     const avgCtr =
       totalImpressions > 0 ? `${((totalClicks / totalImpressions) * 100).toFixed(1)}%` : '0.0%'
 
-    const serializedCampaigns = validCampaignDocs.map((c: any) => ({
-      id: c.id,
-      name: c.name || `Campaign #${c.id}`,
-      brandName: c.brandName || '',
-      city: c.city || 'Mumbai',
-      status: c._status || 'draft',
-      width: c.width || 100,
-      height: c.height || 100,
-      totalAmount: c.totalAmount || 0,
-      startsAt: c.startsAt,
-      endsAt: c.endsAt,
-      createdAt: c.createdAt,
-      impressions: campaignAnalyticsMap[String(c.id)]?.impressions || 0,
-      clicks: campaignAnalyticsMap[String(c.id)]?.clicks || 0,
-      creativeUrl: c.creative?.url || c.creative?.externalURL || null,
-    }))
+    // Map each campaign ID to its real booked city & settlement amount from slots + payments
+    const slotCityByCampaignId: Record<string, string> = {}
+    for (const s of slotsResult.docs as any[]) {
+      const activeCid =
+        s.activeCampaign && typeof s.activeCampaign === 'object'
+          ? s.activeCampaign.id
+          : s.activeCampaign
+      if (!activeCid) continue
+      const cityRel = s.city && typeof s.city === 'object' ? s.city : null
+      const cityName = cityRel?.name || cityRel?.slug
+      if (cityName) slotCityByCampaignId[String(activeCid)] = String(cityName)
+    }
+
+    const paymentByCampaignId: Record<string, { city?: string; settledAmount: number; latestAmount: number }> = {}
+    for (const p of paymentsResult.docs as any[]) {
+      const campObj = p.campaign && typeof p.campaign === 'object' ? p.campaign : null
+      const cid = campObj?.id || p.campaign
+      if (!cid) continue
+      const key = String(cid)
+      const amt = Number(p.amount) || 0
+      const pCity = p.metadata?.city ? String(p.metadata.city) : undefined
+      if (!paymentByCampaignId[key]) {
+        paymentByCampaignId[key] = { city: pCity, settledAmount: 0, latestAmount: amt }
+      }
+      if (!paymentByCampaignId[key].city && pCity) {
+        paymentByCampaignId[key].city = pCity
+      }
+      if (p.status === 'success' || p.status === 'completed') {
+        paymentByCampaignId[key].settledAmount += amt
+      }
+    }
+
+    const serializedCampaigns = validCampaignDocs.map((c: any) => {
+      const cid = String(c.id)
+      const payInfo = paymentByCampaignId[cid]
+      return {
+        id: c.id,
+        name: c.name || `Campaign #${c.id}`,
+        brandName: c.brandName || '',
+        city: c.city || slotCityByCampaignId[cid] || payInfo?.city || '—',
+        status: c._status || 'draft',
+        width: c.width || 100,
+        height: c.height || 100,
+        totalAmount: c.totalAmount || payInfo?.settledAmount || payInfo?.latestAmount || 0,
+        startsAt: c.startsAt,
+        endsAt: c.endsAt,
+        createdAt: c.createdAt,
+        impressions: campaignAnalyticsMap[cid]?.impressions || 0,
+        clicks: campaignAnalyticsMap[cid]?.clicks || 0,
+        creativeUrl: c.creative?.externalURL || c.creative?.url || null,
+      }
+    })
 
     const completedPayments = paymentsResult.docs.filter(
       (p: any) => p.status === 'completed' || p.status === 'success',
@@ -152,7 +194,7 @@ export async function GET(request: Request) {
         userEmail: userObj?.email || meta.customerEmail || '',
         campaignId: campObj?.id || p.campaign || null,
         campaignName: campObj?.name || meta.campaignName || `Order ${meta.orderId || p.id}`,
-        city: meta.city || 'Mumbai',
+        city: campObj?.city || meta.city || '—',
         invoiceNumber:
           p.status === 'success'
             ? p.invoiceNumber || `INV-2026-${String(100000 + Number(p.id || 1)).slice(-6)}`
@@ -161,54 +203,101 @@ export async function GET(request: Request) {
       }
     })
 
-    const totalSlots = slotsResult.totalDocs || 0
-    const occupiedSlots = activeCampaigns
-    const occupancyRate = totalSlots > 0 ? Math.round((occupiedSlots / totalSlots) * 100) : 0
+    const publishedCampaignDocs = validCampaignDocs.filter((c: any) => c._status === 'published')
+    const publishedIdSet = new Set(publishedCampaignDocs.map((c: any) => String(c.id)))
 
     // Real expiring campaigns within 7 days
     const now = Date.now()
     const sevenDaysMs = 7 * 24 * 60 * 60 * 1000
-    const expiringThisWeek = allCampaigns.docs.filter((c: any) => {
-      if (c._status !== 'published' || !c.endsAt) return false
+    const expiringThisWeek = publishedCampaignDocs.filter((c: any) => {
+      if (!c.endsAt) return false
       const diff = new Date(c.endsAt).getTime() - now
       return diff > 0 && diff <= sevenDaysMs
     }).length
 
-    // Real city breakdown based on verified revenue & DB inventory slots per city
-    const revenueByCity: Record<string, { ads: number; rev: number }> = {}
-    for (const p of completedPayments as any[]) {
-      const cityKey = String(p.metadata?.city || 'Mumbai').toLowerCase().trim()
-      if (!revenueByCity[cityKey]) revenueByCity[cityKey] = { ads: 0, rev: 0 }
-      revenueByCity[cityKey].ads += 1
-      revenueByCity[cityKey].rev += Number(p.amount) || 0
+    // Map campaignId -> city from published campaigns & completed payments
+    const campaignCityMap: Record<string, string> = {}
+    for (const c of publishedCampaignDocs as any[]) {
+      if (c.city) {
+        campaignCityMap[String(c.id)] = normalizeCityKey(String(c.city))
+      }
     }
 
-    const slotsByCity: Record<string, { total: number; occupied: number }> = {}
+    // Real city breakdown strictly from verified completed payments, published campaigns & live inventory slots
+    const revenueByCity: Record<string, number> = {}
+    for (const p of completedPayments as any[]) {
+      const campObj = p.campaign && typeof p.campaign === 'object' ? p.campaign : null
+      const cid = campObj?.id || p.campaign
+      const rawCity = campObj?.city || p.metadata?.city
+      if (!rawCity) continue
+      const cityKey = normalizeCityKey(String(rawCity))
+      revenueByCity[cityKey] = (revenueByCity[cityKey] || 0) + (Number(p.amount) || 0)
+      if (cid && publishedIdSet.has(String(cid)) && !campaignCityMap[String(cid)]) {
+        campaignCityMap[String(cid)] = cityKey
+      }
+    }
+
+    const slotsByCity: Record<string, { total: number; occupiedIds: Set<string> }> = {}
+    const knownCityPrefixes = citiesResult.docs.map((c: any) => ({
+      slug: normalizeCityKey(String(c.slug || c.name || '')),
+      name: normalizeCityKey(String(c.name || '')),
+    }))
+
     for (const s of slotsResult.docs as any[]) {
       const cityRel = s.city && typeof s.city === 'object' ? s.city : null
-      const slugKey = String(cityRel?.slug || cityRel?.name || '').toLowerCase().trim()
-      if (!slugKey) continue
-      if (!slotsByCity[slugKey]) slotsByCity[slugKey] = { total: 0, occupied: 0 }
-      slotsByCity[slugKey].total += 1
-      if (s.status === 'occupied') slotsByCity[slugKey].occupied += 1
+      const rawCity =
+        cityRel?.slug ||
+        cityRel?.name ||
+        (typeof s.slotIdentifier === 'string' ? s.slotIdentifier.split('-')[0] : '')
+      const rawKey = normalizeCityKey(String(rawCity || ''))
+      if (!rawKey) continue
+
+      const matched =
+        knownCityPrefixes.find(
+          (kc) => kc.slug === rawKey || kc.name === rawKey || kc.slug.slice(0, 3) === rawKey,
+        )?.slug || rawKey
+
+      if (!slotsByCity[matched]) slotsByCity[matched] = { total: 0, occupiedIds: new Set<string>() }
+      slotsByCity[matched].total += 1
+
+      const activeCid =
+        s.activeCampaign && typeof s.activeCampaign === 'object'
+          ? s.activeCampaign.id
+          : s.activeCampaign
+      if (activeCid && publishedIdSet.has(String(activeCid))) {
+        slotsByCity[matched].occupiedIds.add(String(activeCid))
+        campaignCityMap[String(activeCid)] = matched
+      }
+    }
+
+    for (const [cid, cityKey] of Object.entries(campaignCityMap)) {
+      if (!slotsByCity[cityKey]) {
+        slotsByCity[cityKey] = { total: 0, occupiedIds: new Set<string>() }
+      }
+      slotsByCity[cityKey].occupiedIds.add(cid)
     }
 
     const cityPerformance = citiesResult.docs.map((c: any) => {
-      const slugKey = String(c.slug || c.name || '').toLowerCase().trim()
-      const cityRev = revenueByCity[slugKey] || revenueByCity[String(c.name || '').toLowerCase()] || { ads: 0, rev: 0 }
-      const slotInfo = slotsByCity[slugKey] || { total: c.totalSpaces || 0, occupied: c.occupiedSpaces || 0 }
-      const total = slotInfo.total || 0
-      const occupied = Math.max(slotInfo.occupied, cityRev.ads)
-      const occ = total > 0 ? Math.round((occupied / total) * 100) : 0
+      const slugKey = normalizeCityKey(String(c.slug || c.name || ''))
+      const cityRevAmount = revenueByCity[slugKey] ?? revenueByCity[normalizeCityKey(String(c.name || ''))] ?? 0
+      const slotInfo = slotsByCity[slugKey]
+      const total = slotInfo && slotInfo.total > 0 ? slotInfo.total : Number(c.totalSpaces) || 30
+      const occupied = slotInfo ? slotInfo.occupiedIds.size : 0
+      const occ = total > 0 ? Math.min(100, Math.round((occupied / total) * 100)) : 0
       return {
         city: c.name,
         slug: c.slug,
         totalSpaces: total,
         ads: occupied,
-        rev: `₹${cityRev.rev.toLocaleString('en-IN')}`,
+        rev: `₹${cityRevAmount.toLocaleString('en-IN')}`,
         occ,
       }
     })
+
+    const totalCapacityAll = cityPerformance.reduce((sum, c) => sum + c.totalSpaces, 0)
+    const totalOccupiedAll = cityPerformance.reduce((sum, c) => sum + c.ads, 0)
+    const occupancyRate =
+      totalCapacityAll > 0 ? Math.round((totalOccupiedAll / totalCapacityAll) * 100) : 0
 
     const auditLogs = recentAuditResult.docs.map((log: any) => ({
       id: log.id,

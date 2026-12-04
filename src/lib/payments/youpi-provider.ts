@@ -37,6 +37,10 @@ export class YoupiPaymentProvider implements PaymentProvider {
       config.webhookSecret || process.env.YOUPI_WEBHOOK_SECRET || 'youpi_dev_webhook_secret_32bytes'
   }
 
+  private hasRemoteGateway(): boolean {
+    return !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(this.apiUrl)
+  }
+
   /**
    * Dispatches order creation to YouPI-PG
    */
@@ -52,14 +56,25 @@ export class YoupiPaymentProvider implements PaymentProvider {
       headers['Idempotency-Key'] = params.idempotencyKey
     }
 
+    const formattedAmount = Number(params.amount).toFixed(2)
     const payload = {
       orderId: params.orderId,
-      amount: params.amount,
+      amount: formattedAmount,
       currency: params.currency || 'INR',
+      method: 'UPI',
       returnUrl: params.returnUrl,
-      customer: params.customer,
+      customer: params.customer
+        ? {
+            name: params.customer.fullName,
+            email: params.customer.email,
+            phoneNumber: params.customer.phoneNumber,
+          }
+        : undefined,
+      description:
+        typeof params.metadata?.campaignName === 'string' && params.metadata.campaignName
+          ? `PixelWord Ad: ${params.metadata.campaignName}`
+          : `PixelWord Order ${params.orderId}`,
       metadata: params.metadata,
-      autoActivate: true,
     }
 
     try {
@@ -67,21 +82,20 @@ export class YoupiPaymentProvider implements PaymentProvider {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(5000), // 5s timeout
+        signal: AbortSignal.timeout(8000),
       })
 
       if (res.ok) {
         const data = await res.json()
         const merchantVpa = process.env.YOUPI_MERCHANT_VPA || 'rafimmedia-1@oksbi'
-        const formattedAmount = Number(params.amount).toFixed(2)
         const upiIntentUrl =
           data.upiIntentUrl ||
-          `upi://pay?pa=${merchantVpa}&pn=PixelWord&am=${formattedAmount}&cu=INR&tn=AdBooking`
+          `upi://pay?pa=${merchantVpa}&pn=PixelWord&am=${formattedAmount}&cu=INR&tr=${encodeURIComponent(params.orderId)}&tn=${encodeURIComponent(`PixelWord-${params.orderId}`)}`
         return {
           paymentId: data.paymentId || data.id,
           orderId: data.orderId || params.orderId,
           amount: Number(data.amount) || params.amount,
-          amountPaise: Number(data.amountPaise) || params.amount * 100,
+          amountPaise: Number(data.amountPaise) || Math.round(params.amount * 100),
           currency: data.currency || 'INR',
           status: this.mapStatus(data.status),
           checkoutUrl: data.checkoutUrl || `${this.apiUrl}/checkout/${data.paymentId}`,
@@ -89,11 +103,18 @@ export class YoupiPaymentProvider implements PaymentProvider {
           upiQrString: data.upiQrString || upiIntentUrl,
         }
       }
-    } catch {
-      // Direct live UPI generation using configured merchant VPA (compatible with all UPI apps)
+
+      if (this.hasRemoteGateway()) {
+        const errData = await res.json().catch(() => ({}))
+        throw new Error(errData.message || errData.error || `Payment gateway returned HTTP ${res.status}`)
+      }
+    } catch (err) {
+      if (this.hasRemoteGateway()) {
+        throw err instanceof Error ? err : new Error('Unable to reach payment gateway.')
+      }
+      // Local/unconfigured fallback: direct merchant VPA UPI QR
       const merchantVpa = process.env.YOUPI_MERCHANT_VPA || 'rafimmedia-1@oksbi'
-      const formattedAmount = Number(params.amount).toFixed(2)
-      const upiIntentUrl = `upi://pay?pa=${merchantVpa}&pn=PixelWord&am=${formattedAmount}&cu=INR&tn=AdBooking`
+      const upiIntentUrl = `upi://pay?pa=${merchantVpa}&pn=PixelWord&am=${formattedAmount}&cu=INR&tr=${encodeURIComponent(params.orderId)}&tn=${encodeURIComponent(`PixelWord-${params.orderId}`)}`
       const paymentId = `youpi_${crypto.randomBytes(8).toString('hex')}`
       return {
         paymentId,
@@ -108,15 +129,16 @@ export class YoupiPaymentProvider implements PaymentProvider {
       }
     }
 
-    throw new Error('YouPI-PG returned an unexpected response')
+    throw new Error('Payment gateway returned an unexpected response')
   }
 
   /**
    * Queries payment status directly from YouPI-PG
    */
   async verifyPayment(paymentId: string): Promise<PaymentVerificationResult> {
-    const url = `${this.apiUrl}/api/v1/payments/${paymentId}`
+    const url = `${this.apiUrl}/api/v1/payments/${encodeURIComponent(paymentId)}`
     const headers: Record<string, string> = {
+      'X-Merchant-Id': this.merchantId,
       'X-Merchant-Key': this.apiKey || this.webhookSecret,
     }
 
@@ -133,7 +155,7 @@ export class YoupiPaymentProvider implements PaymentProvider {
           status: this.mapStatus(data.status),
           method: data.method,
           completedAt: data.completedAt,
-          bankRefNumber: data.bankRefNumber || data.rrn,
+          bankRefNumber: data.utr || data.bankRefNumber || data.rrn,
           raw: data,
         }
       }
@@ -165,7 +187,7 @@ export class YoupiPaymentProvider implements PaymentProvider {
       throw new Error('Invalid signature header format. Expected sha256=...')
     }
 
-    const expectedSignature = signatureHeader.replace('sha256=', '')
+    const expectedSignature = signatureHeader.replace('sha256=', '').trim()
 
     // Check timestamp freshness if supplied
     if (timestampHeader) {
@@ -175,10 +197,11 @@ export class YoupiPaymentProvider implements PaymentProvider {
       }
     }
 
-    // Verify HMAC-SHA256
+    // Verify HMAC-SHA256 against raw body or timestamped payload
     const matchesRaw = this.verifyHmac(rawBody, this.webhookSecret, expectedSignature)
     const matchesTimestamped =
       timestampHeader !== null &&
+      timestampHeader !== undefined &&
       this.verifyHmac(`${timestampHeader}.${rawBody}`, this.webhookSecret, expectedSignature)
 
     if (!matchesRaw && !matchesTimestamped) {
@@ -192,14 +215,18 @@ export class YoupiPaymentProvider implements PaymentProvider {
       throw new Error('Webhook deliveryId header mismatch.')
     }
 
+    const resolvedStatus = this.mapStatus(parsed.status || parsed.event)
+
     return {
       event: parsed.event || 'payment.success',
       paymentId: parsed.paymentId || parsed.id,
       orderId: parsed.orderId,
       amount: Number(parsed.amount),
-      status: this.mapStatus(parsed.status),
+      status: resolvedStatus,
       timestamp: Number(parsed.timestamp) || Date.now(),
       deliveryId: parsed.deliveryId || deliveryId || undefined,
+      transactionId: parsed.utr || parsed.bankRefNumber || parsed.transactionId || undefined,
+      metadata: parsed.metadata && typeof parsed.metadata === 'object' ? parsed.metadata : undefined,
       raw: parsed,
     }
   }
@@ -215,8 +242,16 @@ export class YoupiPaymentProvider implements PaymentProvider {
 
   private mapStatus(status: unknown): PaymentStatus {
     const s = String(status || '').toUpperCase()
-    if (s === 'SUCCESS' || s === 'PAID' || s === 'COMPLETED') return 'success'
-    if (s === 'FAILED' || s === 'ERROR') return 'failed'
+    if (
+      s === 'SUCCESS' ||
+      s === 'OBSERVED_SUCCESS' ||
+      s === 'RECONCILED' ||
+      s === 'PAID' ||
+      s === 'COMPLETED'
+    ) {
+      return 'success'
+    }
+    if (s === 'FAILED' || s === 'ERROR' || s === 'CANCELLED') return 'failed'
     if (s === 'EXPIRED') return 'expired'
     if (s === 'REFUNDED') return 'refunded'
     return 'pending'

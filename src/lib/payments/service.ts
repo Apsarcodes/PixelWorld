@@ -1,5 +1,9 @@
 import crypto from 'crypto'
 import { defaultPaymentProvider } from './youpi-provider'
+import {
+  finalizeVerifiedPaymentSettlement,
+  isLiveExternalGatewayConfigured,
+} from './settlement'
 import type { PaymentProvider, PaymentOrderResult } from './types'
 import { calculateDynamicPrice, type PricingOptions, type SizeCategory } from '@/lib/pricing'
 
@@ -7,6 +11,7 @@ export interface InitiateBookingParams {
   userId: string | number
   organizationId: string | number
   campaignId: string | number
+  campaignName?: string
   slotId: string | number
   durationDays?: number
   sizeCategory?: SizeCategory
@@ -34,6 +39,7 @@ export interface BookingOrderResult {
   checkoutUrl: string
   upiIntentUrl?: string
   upiQrString?: string
+  liveGateway: boolean
   amount: number
   subtotal: number
   gstAmount: number
@@ -63,7 +69,7 @@ export class PaymentService {
   }
 
   /**
-   * Initiates a real booking order with a time-limited lock (15 minutes)
+   * Initiates a booking order with a 15-minute lock and records a pending payment row
    */
   async initiateBooking(params: InitiateBookingParams): Promise<BookingOrderResult> {
     const pricing = this.calculatePrice({
@@ -76,10 +82,29 @@ export class PaymentService {
     })
     const { totalAmount, subtotal, gstAmount, durationDays } = pricing
 
-    // Generate unique order ID and idempotency key
     const orderId = `PW-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
     const idempotencyKey = `idemp_${orderId}`
-    const lockExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString() // 15 min lock
+    const lockExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const liveGateway = isLiveExternalGatewayConfigured()
+
+    const orderMetadata: Record<string, unknown> = {
+      orderId,
+      campaignId: params.campaignId,
+      campaignName: params.campaignName || `Campaign #${params.campaignId}`,
+      slotId: params.slotId,
+      city: params.city || 'Chennai',
+      days: durationDays,
+      durationDays,
+      subtotal,
+      gstAmount,
+      organizationId: params.organizationId,
+      userId: params.userId,
+      customerEmail: params.customer?.email,
+      lockExpiresAt,
+      merchantVpa: process.env.YOUPI_MERCHANT_VPA || 'rafimmedia-1@oksbi',
+      source: liveGateway ? 'youpi_pg_live' : 'upi_direct_fallback',
+      ...(params.gstin ? { gstin: params.gstin } : {}),
+    }
 
     const orderResult: PaymentOrderResult = await this.provider.createOrder({
       orderId,
@@ -88,18 +113,50 @@ export class PaymentService {
       returnUrl: params.returnUrl,
       customer: params.customer,
       idempotencyKey,
-      metadata: {
-        campaignId: params.campaignId,
-        slotId: params.slotId,
-        organizationId: params.organizationId,
-        userId: params.userId,
-        durationDays,
-        subtotal,
-        gstAmount,
-        lockExpiresAt,
-        ...(params.gstin ? { gstin: params.gstin } : {}),
-      },
+      metadata: orderMetadata,
     })
+
+    // Persist pending payment row immediately so gateway webhooks & polling match cleanly
+    try {
+      const { getPayloadClient } = await import('@/lib/payload')
+      const payload = await getPayloadClient()
+
+      const existing = await payload.find({
+        collection: 'payments' as any,
+        where: { paymentId: { equals: orderResult.paymentId } },
+        limit: 1,
+        overrideAccess: true,
+      })
+
+      if (existing.docs.length === 0) {
+        const numericCampaignId = Number(params.campaignId)
+        await payload.create({
+          collection: 'payments' as any,
+          data: {
+            paymentId: orderResult.paymentId,
+            provider: 'youpi-pg',
+            amount: totalAmount,
+            currency: 'INR',
+            status: 'pending',
+            ...(Number.isFinite(numericCampaignId) && numericCampaignId > 0
+              ? { campaign: numericCampaignId }
+              : {}),
+            ...(params.organizationId ? { organization: params.organizationId } : {}),
+            ...(params.userId ? { user: params.userId } : {}),
+            metadata: {
+              ...orderMetadata,
+              verificationStatus: liveGateway ? 'awaiting_gateway' : 'awaiting_utr',
+            },
+          },
+          overrideAccess: true,
+        })
+      }
+    } catch (persistErr) {
+      console.warn(
+        '[PaymentService] Pending payment pre-create notice:',
+        persistErr instanceof Error ? persistErr.message : persistErr,
+      )
+    }
 
     return {
       orderId,
@@ -107,6 +164,7 @@ export class PaymentService {
       checkoutUrl: orderResult.checkoutUrl,
       upiIntentUrl: orderResult.upiIntentUrl,
       upiQrString: orderResult.upiQrString,
+      liveGateway,
       amount: totalAmount,
       subtotal,
       gstAmount,
@@ -116,7 +174,7 @@ export class PaymentService {
   }
 
   /**
-   * Processes verified payment webhooks idempotently
+   * Processes verified payment webhooks idempotently and triggers full settlement
    */
   async processWebhook(
     rawBody: string,
@@ -130,103 +188,129 @@ export class PaymentService {
       deliveryId,
     })
 
+    const { getPayloadClient } = await import('@/lib/payload')
+    const payload = await getPayloadClient()
+    const meta = (verifiedEvent.metadata || {}) as Record<string, any>
+
+    // Lookup existing pending payment created during checkout
+    let paymentDoc: any = null
+    try {
+      const found = await payload.find({
+        collection: 'payments' as any,
+        where: { paymentId: { equals: verifiedEvent.paymentId } },
+        limit: 1,
+        overrideAccess: true,
+      })
+      if (found.docs.length > 0) paymentDoc = found.docs[0]
+    } catch {}
+
     if (verifiedEvent.status === 'success') {
-      try {
-        const { getPayloadClient } = await import('@/lib/payload')
-        const payload = await getPayloadClient()
-        const meta = (verifiedEvent.metadata || {}) as Record<string, any>
-
-        if (meta.reservationCode || meta.slotId) {
-          // 1. Update reservation to confirmed
-          if (meta.reservationCode) {
-            await payload.update({
-              collection: 'reservations' as any,
-              where: { reservationCode: { equals: meta.reservationCode } },
-              data: { status: 'confirmed' },
-              overrideAccess: true,
-            })
-          }
-
-          // 2. Create payment record
-          const paymentDoc = await payload.create({
-            collection: 'payments' as any,
-            data: {
-              paymentId: verifiedEvent.paymentId,
-              provider: 'youpi-pg',
-              transactionHash: verifiedEvent.transactionId || `TXN-${Date.now()}`,
-              amount: verifiedEvent.amount,
-              currency: 'INR',
-              status: 'success',
-              reservation: meta.reservationId || 1,
-              campaign: meta.campaignId || 1,
-              organization: meta.organizationId || 1,
-              user: meta.userId || 1,
-              verifiedAt: new Date().toISOString(),
-              metadata: verifiedEvent.metadata,
-            },
-            overrideAccess: true,
-          })
-
-          // 3. Create invoice record
-          const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`
-          await payload.create({
-            collection: 'invoices' as any,
-            data: {
-              invoiceNumber,
-              organization: meta.organizationId || 1,
-              user: meta.userId || 1,
-              campaign: meta.campaignId || 1,
-              payment: paymentDoc?.id,
-              amount: meta.subtotal || Math.round(verifiedEvent.amount / 1.18),
-              tax: meta.gstAmount || Math.round(verifiedEvent.amount - verifiedEvent.amount / 1.18),
-              totalAmount: verifiedEvent.amount,
-              currency: 'INR',
-              status: 'paid',
-              issuedAt: new Date().toISOString(),
-              paidAt: new Date().toISOString(),
-            },
-            overrideAccess: true,
-          })
-
-          // 4. Create in-app notification
-          if (meta.userId) {
-            await payload.create({
-              collection: 'notifications' as any,
-              data: {
-                user: meta.userId,
-                organization: meta.organizationId,
-                title: 'Payment Successful',
-                message: `Your payment of ₹${verifiedEvent.amount.toLocaleString()} for campaign #${meta.campaignId || ''} was confirmed. Your advertisement is now queued for moderation.`,
-                type: 'success',
-                read: false,
-              },
-              overrideAccess: true,
-            })
-          }
-
-          // 5. Create immutable audit log
-          await payload.create({
-            collection: 'audit-logs' as any,
-            data: {
-              actorType: 'system',
-              actorId: 'youpi-webhook',
-              actorEmail: 'system@youpi-pg.local',
-              action: 'payment.confirmed',
-              resourceType: 'payments',
-              resourceId: verifiedEvent.paymentId,
-              changes: {
-                orderId: verifiedEvent.orderId,
-                amount: verifiedEvent.amount,
-                status: 'success',
-              },
-              status: 'success',
-            },
-            overrideAccess: true,
-          })
+      if (paymentDoc && (paymentDoc.status === 'success' || paymentDoc.status === 'completed')) {
+        return {
+          success: true,
+          idempotent: true,
+          orderId: verifiedEvent.orderId,
+          paymentId: verifiedEvent.paymentId,
+          status: verifiedEvent.status,
+          timestamp: verifiedEvent.timestamp,
         }
-      } catch (dbError) {
-        // Log cleanly without breaking webhook acknowledgement
-        console.warn('Webhook persistence notice:', dbError instanceof Error ? dbError.message : dbError)
+      }
+
+      const utrValue = verifiedEvent.transactionId || `UPI-${Date.now()}`
+
+      if (paymentDoc) {
+        paymentDoc = await payload.update({
+          collection: 'payments' as any,
+          id: paymentDoc.id,
+          data: {
+            transactionHash: utrValue,
+            upiId: utrValue,
+            metadata: {
+              ...(paymentDoc.metadata || {}),
+              ...meta,
+              utr: utrValue,
+              source: 'youpi_pg_webhook',
+            },
+          },
+          overrideAccess: true,
+        })
+      } else {
+        const numericCampaignId = Number(meta.campaignId)
+        paymentDoc = await payload.create({
+          collection: 'payments' as any,
+          data: {
+            paymentId: verifiedEvent.paymentId,
+            provider: 'youpi-pg',
+            transactionHash: utrValue,
+            upiId: utrValue,
+            amount: verifiedEvent.amount,
+            currency: 'INR',
+            status: 'pending',
+            ...(Number.isFinite(numericCampaignId) && numericCampaignId > 0
+              ? { campaign: numericCampaignId }
+              : {}),
+            ...(meta.organizationId ? { organization: meta.organizationId } : {}),
+            ...(meta.userId ? { user: meta.userId } : {}),
+            metadata: {
+              ...meta,
+              orderId: verifiedEvent.orderId,
+              utr: utrValue,
+              source: 'youpi_pg_webhook',
+            },
+          },
+          overrideAccess: true,
+        })
+      }
+
+      if (meta.reservationCode) {
+        try {
+          await payload.update({
+            collection: 'reservations' as any,
+            where: { reservationCode: { equals: meta.reservationCode } },
+            data: { status: 'confirmed' },
+            overrideAccess: true,
+          })
+        } catch {}
+      }
+
+      await finalizeVerifiedPaymentSettlement({
+        payload,
+        paymentDoc,
+      })
+    } else if (verifiedEvent.status === 'failed' || verifiedEvent.status === 'expired') {
+      if (paymentDoc && paymentDoc.status !== 'success') {
+        await payload.update({
+          collection: 'payments' as any,
+          id: paymentDoc.id,
+          data: {
+            status: 'failed',
+            metadata: {
+              ...(paymentDoc.metadata || {}),
+              ...meta,
+              verificationStatus: verifiedEvent.status,
+            },
+          },
+          overrideAccess: true,
+        })
+      }
+
+      const slotId = paymentDoc?.metadata?.slotId || meta.slotId
+      if (slotId) {
+        try {
+          const slot = (await payload.findByID({
+            collection: 'inventory-slots' as any,
+            id: slotId,
+            overrideAccess: true,
+          })) as any
+          if (slot && slot.status === 'reserved' && !slot.activeCampaign) {
+            await payload.update({
+              collection: 'inventory-slots' as any,
+              id: slot.id,
+              data: { status: 'available', reservedBy: null, reservedUntil: null },
+              overrideAccess: true,
+            })
+          }
+        } catch {}
       }
     }
 

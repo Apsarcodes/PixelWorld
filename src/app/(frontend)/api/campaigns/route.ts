@@ -36,7 +36,10 @@ const relationshipID = (value: unknown) =>
     ? (value as { id: string | number }).id
     : value
 
-const serializeCampaign = (campaign: Campaign) => {
+const serializeCampaign = (
+  campaign: Campaign,
+  extras?: { city?: string; slotId?: number | string; totalAmount?: number },
+) => {
   const creative =
     campaign.creative && typeof campaign.creative === 'object' ? campaign.creative : null
 
@@ -52,10 +55,13 @@ const serializeCampaign = (campaign: Campaign) => {
     startsAt: campaign.startsAt,
     endsAt: campaign.endsAt,
     status: campaign._status,
+    ...(extras?.city ? { city: extras.city } : {}),
+    ...(extras?.slotId ? { slotId: extras.slotId } : {}),
+    ...(extras?.totalAmount !== undefined ? { totalAmount: extras.totalAmount } : {}),
     creative: creative
       ? {
           id: creative.id,
-          url: creative.url,
+          url: (creative as any).externalURL || creative.url,
           alt: creative.alt,
           width: creative.width,
           height: creative.height,
@@ -85,7 +91,67 @@ export async function GET(request: Request) {
   })
 
   const validDocs = result.docs.filter((doc) => doc?.id !== null && doc?.id !== undefined)
-  return Response.json({ campaigns: validDocs.map((doc) => serializeCampaign(doc)) })
+  const campaignIds = validDocs.map((doc) => doc.id)
+
+  const extrasByCampaignId: Record<
+    string,
+    { city?: string; slotId?: number | string; totalAmount?: number }
+  > = {}
+
+  if (campaignIds.length > 0) {
+    const [slotsResult, paymentsResult] = await Promise.all([
+      payload
+        .find({
+          collection: 'inventory-slots' as any,
+          where: { activeCampaign: { in: campaignIds } },
+          depth: 1,
+          limit: 100,
+          overrideAccess: true,
+        })
+        .catch(() => ({ docs: [] })),
+      payload
+        .find({
+          collection: 'payments' as any,
+          where: { campaign: { in: campaignIds } },
+          depth: 0,
+          limit: 100,
+          overrideAccess: true,
+        })
+        .catch(() => ({ docs: [] })),
+    ])
+
+    for (const s of slotsResult.docs as any[]) {
+      const cid = relationshipID(s.activeCampaign)
+      if (!cid) continue
+      const cityObj = s.city && typeof s.city === 'object' ? s.city : null
+      extrasByCampaignId[String(cid)] = {
+        ...extrasByCampaignId[String(cid)],
+        city: cityObj?.name || cityObj?.slug || extrasByCampaignId[String(cid)]?.city,
+        slotId: s.id,
+      }
+    }
+
+    for (const p of paymentsResult.docs as any[]) {
+      const cid = relationshipID(p.campaign)
+      if (!cid) continue
+      const key = String(cid)
+      const prev = extrasByCampaignId[key] || {}
+      const metaCity = p.metadata?.city ? String(p.metadata.city) : undefined
+      const amt = Number(p.amount) || 0
+      extrasByCampaignId[key] = {
+        city: prev.city || metaCity,
+        slotId: prev.slotId || p.metadata?.slotId,
+        totalAmount:
+          p.status === 'success' || p.status === 'completed'
+            ? (prev.totalAmount || 0) + amt
+            : prev.totalAmount ?? amt,
+      }
+    }
+  }
+
+  return Response.json({
+    campaigns: validDocs.map((doc) => serializeCampaign(doc, extrasByCampaignId[String(doc.id)])),
+  })
 }
 
 export async function POST(request: Request) {

@@ -106,7 +106,9 @@ export function CanvasScreen({
     async (cityToLoad = selectedCity || 'mumbai') => {
       setIsLoadingSlots(true)
       try {
-        const res = await fetch(`/api/inventory/slots?city=${encodeURIComponent(cityToLoad)}`)
+        const res = await fetch(`/api/inventory/slots?city=${encodeURIComponent(cityToLoad)}`, {
+          cache: 'no-store',
+        })
         const data = res.ok ? await res.json() : null
         if (data?.tiles && data.tiles.length > 0) {
           const loadedTiles = data.tiles as CanvasTile[]
@@ -145,6 +147,10 @@ export function CanvasScreen({
 
   useEffect(() => {
     void reloadSlots(selectedCity || 'mumbai')
+    const interval = setInterval(() => {
+      void reloadSlots(selectedCity || 'mumbai')
+    }, 30000)
+    return () => clearInterval(interval)
   }, [selectedCity, reloadSlots])
 
   const adTilesByCategory = React.useMemo(() => {
@@ -319,16 +325,30 @@ export function CanvasScreen({
       {/* Top bar */}
       <header className="flex items-center gap-2 sm:gap-4 px-3 sm:px-6 py-2.5 sm:py-3 border-b border-black/6 bg-[rgba(245,247,252,0.98)] backdrop-blur-xl z-40 shrink-0 shadow-sm">
         <button
-          onClick={() => onNavigate('landing')}
+          onClick={() =>
+            onNavigate(
+              user ? (user.role === 'admin' || isOwnerEmail(user.email) ? 'admin' : 'dashboard') : 'landing',
+            )
+          }
           className="flex items-center gap-1 px-2 py-1 rounded-lg border border-black/8 hover:bg-black/5 text-muted-foreground hover:text-foreground text-xs font-['Outfit'] font-semibold transition-colors cursor-pointer"
-          title="Back to Landing Page"
+          title={user ? 'Back to Dashboard' : 'Back to Home'}
         >
-          <ArrowLeft size={13} /> <span className="hidden sm:inline">Home</span>
+          <ArrowLeft size={13} />{' '}
+          <span className="hidden sm:inline">
+            {user ? (user.role === 'admin' || isOwnerEmail(user.email) ? 'Admin' : 'Dashboard') : 'Home'}
+          </span>
         </button>
         <PwLogo size="sm" />
         <div className="hidden md:flex items-center gap-1.5 text-sm text-muted-foreground font-['Outfit']">
-          <button onClick={() => onNavigate('landing')} className="hover:text-foreground">
-            World
+          <button
+            onClick={() =>
+              onNavigate(
+                user ? (user.role === 'admin' || isOwnerEmail(user.email) ? 'admin' : 'dashboard') : 'landing',
+              )
+            }
+            className="hover:text-foreground"
+          >
+            {user ? 'Dashboard' : 'World'}
           </button>
           <ChevronRight size={12} />
           <button onClick={() => onNavigate('country')} className="hover:text-foreground">
@@ -624,27 +644,43 @@ export function CanvasScreen({
               >
                 {tile.type === 'ad' ? (
                   <div
-                    className="relative w-full h-full p-3 flex flex-col justify-between"
+                    className="relative w-full h-full flex flex-col justify-between overflow-hidden"
                     style={{ color: tile.textColor }}
                   >
-                    {/* Subtle inner gradient */}
-                    <div className="absolute inset-0 bg-gradient-to-br from-white/10 to-black/20 pointer-events-none" />
-                    <div className="relative">
-                      <div className="text-xl mb-1">{tile.emoji}</div>
-                      <div className="font-['Outfit'] font-black text-xs leading-tight opacity-90">
-                        {tile.brand}
-                      </div>
-                    </div>
-                    {tile.w >= 200 && (
-                      <div className="relative">
-                        <div className="font-['Inter'] text-xs leading-snug opacity-75 line-clamp-2">
-                          {tile.tagline}
+                    {tile.creativeUrl ? (
+                      <>
+                        <img
+                          src={tile.creativeUrl}
+                          alt={tile.brand || tile.adTitle || 'Live Ad'}
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2 pt-5">
+                          <div className="font-['Outfit'] font-bold text-[11px] leading-tight text-white truncate">
+                            {tile.brand}
+                          </div>
                         </div>
+                      </>
+                    ) : (
+                      <div className="relative w-full h-full p-3 flex flex-col justify-between">
+                        <div className="absolute inset-0 bg-gradient-to-br from-white/10 to-black/20 pointer-events-none" />
+                        <div className="relative">
+                          <div className="text-xl mb-1">{tile.emoji}</div>
+                          <div className="font-['Outfit'] font-black text-xs leading-tight opacity-90">
+                            {tile.brand}
+                          </div>
+                        </div>
+                        {tile.w >= 200 && (
+                          <div className="relative">
+                            <div className="font-['Inter'] text-xs leading-snug opacity-75 line-clamp-2">
+                              {tile.tagline}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                     {/* Hover overlay */}
                     {hoveredTile?.id === tile.id && (
-                      <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center gap-2 backdrop-blur-sm">
+                      <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-2 backdrop-blur-xs">
                         <div className="font-['Outfit'] font-bold text-white text-sm text-center px-2">
                           {tile.brand}
                         </div>
@@ -846,16 +882,26 @@ export function CanvasScreen({
             {/* Ad preview */}
             <div
               className="rounded-2xl overflow-hidden mb-6 aspect-video flex items-center justify-center relative"
-              style={{ background: selectedAd.color }}
+              style={{ background: selectedAd.color || '#6C5FE6' }}
             >
-              <div className="absolute inset-0 bg-gradient-to-br from-white/10 to-black/30" />
-              <div className="relative text-center" style={{ color: selectedAd.textColor }}>
-                <div className="text-5xl mb-2">{selectedAd.emoji}</div>
-                <div className="font-['Outfit'] font-black text-2xl">{selectedAd.brand}</div>
-                <div className="font-['Inter'] text-sm opacity-80 mt-1 px-4">
-                  {selectedAd.tagline}
-                </div>
-              </div>
+              {selectedAd.creativeUrl ? (
+                <img
+                  src={selectedAd.creativeUrl}
+                  alt={selectedAd.brand || selectedAd.adTitle || 'Ad creative'}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <>
+                  <div className="absolute inset-0 bg-gradient-to-br from-white/10 to-black/30" />
+                  <div className="relative text-center" style={{ color: selectedAd.textColor }}>
+                    <div className="text-5xl mb-2">{selectedAd.emoji}</div>
+                    <div className="font-['Outfit'] font-black text-2xl">{selectedAd.brand}</div>
+                    <div className="font-['Inter'] text-sm opacity-80 mt-1 px-4">
+                      {selectedAd.tagline}
+                    </div>
+                  </div>
+                </>
+              )}
               <button className="absolute bottom-3 right-3 w-8 h-8 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center">
                 <Play size={14} className="text-white ml-0.5" />
               </button>

@@ -753,7 +753,7 @@ export function DashboardScreen({
                             </div>
                             <div>
                               <div className="font-['Outfit'] font-bold text-sm text-foreground">{c.name}</div>
-                              <div className="text-[11px] text-muted-foreground">{c.city || 'Mumbai'} · {c.width} × {c.height}px · {c.status}</div>
+                              <div className="text-[11px] text-muted-foreground">{c.city || 'India'} · {c.width} × {c.height}px · {c.status}</div>
                             </div>
                           </div>
                           <div className="flex items-center gap-6 text-xs font-['JetBrains_Mono']">

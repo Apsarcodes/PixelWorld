@@ -12,7 +12,7 @@ import {
   ChevronRight,
   Clock,
   CreditCard,
-  DollarSign,
+  IndianRupee,
   Eye,
   FileImage,
   Filter,
@@ -131,6 +131,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([])
   const [loading, setLoading] = useState(true)
   const [verifyingId, setVerifyingId] = useState<string | number | null>(null)
+  const [deletingPaymentId, setDeletingPaymentId] = useState<string | number | null>(null)
   const [verifyNotice, setVerifyNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   // Filters & Search
@@ -234,6 +235,38 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
     }
   }
 
+  const handleDeletePayment = async (payment: AdminPayment) => {
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Remove payment ₹${payment.amount.toLocaleString('en-IN')} (${payment.paymentId || `#${payment.id}`}) and its linked invoice?`,
+      )
+    ) {
+      return
+    }
+    setDeletingPaymentId(payment.id)
+    setVerifyNotice(null)
+    try {
+      const res = await fetch('/api/admin/payments/delete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...previewAuthorizationHeaders(),
+        },
+        credentials: 'include',
+        body: JSON.stringify({ paymentId: payment.paymentId || payment.id }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Delete failed')
+      setVerifyNotice({ type: 'success', text: data.message })
+      fetchStats(true)
+    } catch (err: any) {
+      setVerifyNotice({ type: 'error', text: err.message || 'Unable to delete payment record' })
+    } finally {
+      setDeletingPaymentId(null)
+    }
+  }
+
   useEffect(() => {
     fetchStats(false)
     const interval = setInterval(() => fetchStats(true), 15000)
@@ -266,7 +299,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
       label: 'Payments & Billing',
       badge: stats.pendingVerificationCount > 0 ? String(stats.pendingVerificationCount) : undefined,
     },
-    { id: 'pricing', icon: DollarSign, label: 'Pricing Tiers' },
+    { id: 'pricing', icon: IndianRupee, label: 'Pricing Tiers' },
     { id: 'analytics', icon: Activity, label: 'Analytics' },
     { id: 'audit', icon: BookOpen, label: 'Audit Logs' },
     { id: 'settings', icon: Settings, label: 'Settings' },
@@ -319,7 +352,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
       label: 'Total Revenue',
       value: stats.monthlyRevenue,
       change: 'Direct UPI Settlements',
-      icon: DollarSign,
+      icon: IndianRupee,
       color: '#00A882',
     },
     {
@@ -986,41 +1019,52 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                                 {p.createdAt ? new Date(p.createdAt).toLocaleDateString('en-IN') : 'Recent'}
                               </td>
                               <td className="py-4 px-6 text-right">
-                                {p.status === 'pending' ? (
-                                  <div className="inline-flex items-center gap-2">
+                                <div className="inline-flex items-center justify-end gap-2">
+                                  {p.status === 'pending' ? (
+                                    <>
+                                      <button
+                                        onClick={() => handleVerifyPayment(p, 'approve')}
+                                        disabled={verifyingId === p.id || deletingPaymentId === p.id}
+                                        className="px-3 py-1 bg-[#00A882] hover:bg-[#009472] text-white rounded-lg text-xs font-semibold font-['Outfit'] transition-colors cursor-pointer disabled:opacity-50"
+                                      >
+                                        {verifyingId === p.id ? 'Processing...' : 'Verify & Activate'}
+                                      </button>
+                                      <button
+                                        onClick={() => handleVerifyPayment(p, 'reject')}
+                                        disabled={verifyingId === p.id || deletingPaymentId === p.id}
+                                        className="px-3 py-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg text-xs font-semibold font-['Outfit'] transition-colors cursor-pointer disabled:opacity-50"
+                                      >
+                                        Reject
+                                      </button>
+                                    </>
+                                  ) : p.status === 'completed' || p.status === 'success' ? (
                                     <button
-                                      onClick={() => handleVerifyPayment(p, 'approve')}
-                                      disabled={verifyingId === p.id}
-                                      className="px-3 py-1 bg-[#00A882] hover:bg-[#009472] text-white rounded-lg text-xs font-semibold font-['Outfit'] transition-colors cursor-pointer disabled:opacity-50"
-                                    >
-                                      {verifyingId === p.id ? 'Processing...' : 'Verify & Activate'}
-                                    </button>
-                                    <button
-                                      onClick={() => handleVerifyPayment(p, 'reject')}
-                                      disabled={verifyingId === p.id}
+                                      onClick={() => {
+                                        setSelectedPaymentForRefund(p)
+                                        setRefundReason('')
+                                        setRefundMessage(null)
+                                      }}
+                                      disabled={deletingPaymentId === p.id}
                                       className="px-3 py-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg text-xs font-semibold font-['Outfit'] transition-colors cursor-pointer disabled:opacity-50"
                                     >
-                                      Reject
+                                      Process Refund
                                     </button>
-                                  </div>
-                                ) : p.status === 'completed' || p.status === 'success' ? (
+                                  ) : p.status === 'refunded' ? (
+                                    <span className="text-xs text-muted-foreground font-['JetBrains_Mono']">
+                                      Refunded
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">—</span>
+                                  )}
                                   <button
-                                    onClick={() => {
-                                      setSelectedPaymentForRefund(p)
-                                      setRefundReason('')
-                                      setRefundMessage(null)
-                                    }}
-                                    className="px-3 py-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg text-xs font-semibold font-['Outfit'] transition-colors cursor-pointer"
+                                    onClick={() => handleDeletePayment(p)}
+                                    disabled={deletingPaymentId === p.id || verifyingId === p.id}
+                                    title="Remove payment record"
+                                    className="p-1.5 rounded-lg border border-black/8 text-muted-foreground hover:text-red-600 hover:bg-red-50 hover:border-red-200 transition-colors cursor-pointer disabled:opacity-50"
                                   >
-                                    Process Refund
+                                    <Trash2 size={13} />
                                   </button>
-                                ) : p.status === 'refunded' ? (
-                                  <span className="text-xs text-muted-foreground font-['JetBrains_Mono']">
-                                    Refunded
-                                  </span>
-                                ) : (
-                                  <span className="text-xs text-muted-foreground">—</span>
-                                )}
+                                </div>
                               </td>
                             </tr>
                           ))

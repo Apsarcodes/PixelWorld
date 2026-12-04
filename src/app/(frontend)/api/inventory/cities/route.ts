@@ -33,7 +33,7 @@ export async function GET(request: Request) {
         }),
         payload.find({
           collection: 'inventory-slots' as any,
-          limit: 500,
+          limit: 5000,
           depth: 1,
           overrideAccess: true,
         }),
@@ -101,8 +101,6 @@ export async function GET(request: Request) {
       if (activeCid && publishedSet.has(String(activeCid))) {
         citySlotMap[resolvedKey].occupiedIds.add(String(activeCid))
         campaignCityMap[String(activeCid)] = resolvedKey
-      } else if (slot.status === 'occupied') {
-        citySlotMap[resolvedKey].occupiedIds.add(`slot_${slot.id}`)
       }
     }
 

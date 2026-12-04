@@ -39,6 +39,14 @@ const socialImage = makeSiteSettings.openGraph?.image
 const googleAnalyticsId = sanitizeHtmlAttribute(makeSiteSettings.analytics?.googleAnalyticsId)
 const googleSiteVerification = process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
 
+const iconFallback = {
+  icon: [
+    { url: '/icon.png', type: 'image/png', sizes: '64x64' },
+    { url: '/favicon.ico', sizes: 'any' },
+  ],
+  apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+}
+
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
@@ -71,7 +79,7 @@ export const metadata: Metadata = {
       'max-snippet': -1,
     },
   },
-  ...(favicon ? { icons: { icon: favicon } } : {}),
+  icons: favicon ? { icon: favicon, apple: '/apple-touch-icon.png' } : iconFallback,
   ...(googleSiteVerification ? { verification: { google: googleSiteVerification } } : {}),
   openGraph: {
     type: 'website',
@@ -103,7 +111,7 @@ const organizationJsonLd = {
       name: 'PixelWord',
       alternateName: ['pixelword', 'pixelword.in', 'PixelWord Advertising'],
       url: SITE_URL,
-      logo: `${SITE_URL}/apple-icon`,
+      logo: `${SITE_URL}/pixelword-icon.png`,
       areaServed: {
         '@type': 'Country',
         name: 'India',

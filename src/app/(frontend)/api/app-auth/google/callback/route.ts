@@ -52,8 +52,8 @@ export async function GET(request: Request) {
     const profile = await exchangeGoogleCodeForProfile(code, redirectUri)
     await upsertGoogleAccount(profile)
 
-    // Redirect to canvas screen where PixelWorldApp auto-detects user session
-    return Response.redirect(`${origin}/?screen=canvas&auth_success=1`, 302)
+    // Redirect to dashboard where PixelWorldApp auto-detects user session and routes admins if applicable
+    return Response.redirect(`${origin}/?screen=dashboard&auth_success=1`, 302)
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Google authentication failed'
     console.error('Google OAuth callback error:', err)

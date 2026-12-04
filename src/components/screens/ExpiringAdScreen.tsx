@@ -84,7 +84,7 @@ export function ExpiringAdScreen({
   })
 
   const renewalPrice = calculateDynamicPrice({
-    city: expiringCampaign.city || 'Mumbai',
+    city: expiringCampaign.city || 'Chennai',
     sizeCategory:
       expiringCampaign.sizeCategory ||
       (expiringCampaign.width <= 100

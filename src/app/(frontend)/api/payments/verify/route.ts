@@ -1,6 +1,10 @@
 import { appAuth } from '@/lib/app-auth'
 import { defaultPaymentProvider } from '@/lib/payments/youpi-provider'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
+import {
+  finalizeVerifiedPaymentSettlement,
+  isLiveExternalGatewayConfigured,
+} from '@/lib/payments/settlement'
 
 export async function GET(request: Request) {
   try {
@@ -10,7 +14,7 @@ export async function GET(request: Request) {
     }
 
     const ip = getClientIp(request)
-    const rateLimit = checkRateLimit(`verify_pay:${user.id}_${ip}`, { limit: 30, windowMs: 60000 })
+    const rateLimit = checkRateLimit(`verify_pay:${user.id}_${ip}`, { limit: 60, windowMs: 60000 })
     if (!rateLimit.success) {
       return Response.json({ error: 'Rate limit exceeded' }, { status: 429 })
     }
@@ -22,7 +26,7 @@ export async function GET(request: Request) {
       return Response.json({ error: 'paymentId is required' }, { status: 400 })
     }
 
-    // 1. Check local database first
+    let dbDoc: any = null
     try {
       const { getPayloadClient } = await import('@/lib/payload')
       const payload = await getPayloadClient()
@@ -34,16 +38,35 @@ export async function GET(request: Request) {
       })
 
       if (existing.docs.length > 0) {
-        const doc = existing.docs[0] as any
-        if (doc.status === 'success' || doc.status === 'completed') {
-          return Response.json({ status: 'success', verification: doc })
+        dbDoc = existing.docs[0] as any
+        if (dbDoc.status === 'success' || dbDoc.status === 'completed') {
+          return Response.json({ status: 'success', verification: dbDoc })
         }
-        if (doc.status === 'failed') {
-          return Response.json({ status: 'failed', verification: doc })
+        if (dbDoc.status === 'failed') {
+          return Response.json({ status: 'failed', verification: dbDoc })
         }
-        if (doc.metadata?.verificationStatus === 'pending_verification') {
-          return Response.json({ status: 'pending_verification', verification: doc })
+      }
+
+      if (isLiveExternalGatewayConfigured()) {
+        const verification = await defaultPaymentProvider.verifyPayment(paymentId)
+        if (verification.status === 'success') {
+          if (dbDoc) {
+            const { invoiceNumber } = await finalizeVerifiedPaymentSettlement({
+              payload,
+              paymentDoc: dbDoc,
+            })
+            return Response.json({
+              status: 'success',
+              invoiceNumber,
+              verification,
+            })
+          }
+          return Response.json({ status: 'success', verification })
         }
+      }
+
+      if (dbDoc?.metadata?.verificationStatus === 'pending_verification') {
+        return Response.json({ status: 'pending_verification', verification: dbDoc })
       }
     } catch {
       // Continue to provider check

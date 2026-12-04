@@ -59,6 +59,11 @@ export default function PixelWorldApp({
     }
   }, [initialCity])
 
+  const defaultHomeForUser = useCallback((u: AppUser | null | undefined): Screen => {
+    if (!u) return 'landing'
+    return u.role === 'admin' || isOwnerEmail(u.email) ? 'admin' : 'dashboard'
+  }, [])
+
   const [screen, setScreen] = useState<Screen>(() => {
     if (initialScreen) return initialScreen
 
@@ -72,11 +77,11 @@ export default function PixelWorldApp({
       if (urlScreen) return urlScreen
 
       const saved = localStorage.getItem('pixelworld_active_screen') as Screen
-      if (saved && saved !== 'login' && saved !== 'signup') {
+      if (saved && saved !== 'login' && saved !== 'signup' && saved !== 'landing') {
         return saved
       }
     }
-    return initialUser ? 'canvas' : 'landing'
+    return initialUser ? defaultHomeForUser(initialUser) : 'landing'
   })
 
   const [selectedCity, setSelectedCity] = useState<string>(() => {
@@ -166,11 +171,25 @@ export default function PixelWorldApp({
           : window.location.pathname === '/cities'
             ? 'country'
             : 'landing')
+
+      const activeUser = currentUserRef.current
+      if (
+        activeUser &&
+        (targetScreen === 'landing' || targetScreen === 'login' || targetScreen === 'signup')
+      ) {
+        const homeScreen = defaultHomeForUser(activeUser)
+        try {
+          window.history.replaceState({ screen: homeScreen }, '', `/?screen=${homeScreen}`)
+        } catch {}
+        localStorage.setItem('pixelworld_active_screen', homeScreen)
+        setScreen(homeScreen)
+        return
+      }
       setScreen(targetScreen)
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
-  }, [])
+  }, [defaultHomeForUser])
 
   useEffect(() => {
     document.documentElement.classList.remove('dark')
@@ -215,23 +234,41 @@ export default function PixelWorldApp({
             localStorage.removeItem('pixelworld_signed_out')
           }
           setCurrentUser(result.user)
-          // Session restore: keep user's active screen unless route explicitly requested a screen
+          // Session restore & authenticated route guard: never keep logged-in users on welcome/login/signup
           if (typeof window !== 'undefined' && !initialScreen) {
             const urlScreen = new URLSearchParams(window.location.search).get('screen') as Screen
             const saved = localStorage.getItem('pixelworld_active_screen') as Screen
             const userIsAdmin = result.user.role === 'admin' || isOwnerEmail(result.user.email)
-            if (!urlScreen && saved && saved !== 'login' && saved !== 'signup') {
-              if (saved.startsWith('admin') && !userIsAdmin) {
-                setScreen('dashboard')
+            const homeScreen = defaultHomeForUser(result.user)
+
+            let resolved: Screen = homeScreen
+            const candidate = urlScreen || saved
+            if (candidate && candidate !== 'landing' && candidate !== 'login' && candidate !== 'signup') {
+              if (candidate.startsWith('admin') && !userIsAdmin) {
+                resolved = 'dashboard'
               } else if (
                 userIsAdmin &&
-                (saved === 'dashboard' || saved === 'expiring' || saved === 'create-ad' || saved === 'checkout')
+                (candidate === 'dashboard' || candidate === 'expiring' || candidate === 'create-ad' || candidate === 'checkout')
               ) {
-                setScreen('admin')
+                resolved = 'admin'
               } else {
-                setScreen(saved)
+                resolved = candidate
               }
             }
+
+            localStorage.setItem('pixelworld_active_screen', resolved)
+            if (!urlScreen || urlScreen === 'landing' || urlScreen === 'login' || urlScreen === 'signup' || resolved !== urlScreen) {
+              const targetUrl =
+                resolved === 'canvas'
+                  ? '/canvas'
+                  : resolved === 'country'
+                    ? '/cities'
+                    : `/?screen=${resolved}`
+              try {
+                window.history.replaceState({ screen: resolved }, '', targetUrl)
+              } catch {}
+            }
+            setScreen(resolved)
           }
         } else {
           setCurrentUser(null)
@@ -287,7 +324,11 @@ export default function PixelWorldApp({
     [refreshCampaigns],
   )
 
-  const nav = (nextScreen: Screen, overrideUser?: AppUser | null) => {
+  const nav = (
+    nextScreen: Screen,
+    overrideUser?: AppUser | null,
+    options?: { replace?: boolean },
+  ) => {
     const activeUser = overrideUser !== undefined ? overrideUser : currentUserRef.current
 
     let resolvedScreen: Screen = nextScreen
@@ -305,7 +346,9 @@ export default function PixelWorldApp({
       }
     } else {
       const isAdmin = activeUser.role === 'admin' || isOwnerEmail(activeUser.email)
-      if (isAdmin) {
+      if (nextScreen === 'landing' || nextScreen === 'login' || nextScreen === 'signup') {
+        resolvedScreen = defaultHomeForUser(activeUser)
+      } else if (isAdmin) {
         if (
           nextScreen === 'dashboard' ||
           nextScreen === 'expiring' ||
@@ -323,7 +366,9 @@ export default function PixelWorldApp({
       }
     }
 
-    if (resolvedScreen !== screen) {
+    if (options?.replace) {
+      setHistory([])
+    } else if (resolvedScreen !== screen) {
       setHistory((prev) => [...prev, screen])
     }
 
@@ -338,7 +383,11 @@ export default function PixelWorldApp({
               ? '/cities'
               : `/?screen=${resolvedScreen}`
       try {
-        window.history.pushState({ screen: resolvedScreen }, '', targetUrl)
+        if (options?.replace) {
+          window.history.replaceState({ screen: resolvedScreen }, '', targetUrl)
+        } else {
+          window.history.pushState({ screen: resolvedScreen }, '', targetUrl)
+        }
       } catch {
         // Fallback
       }
@@ -477,7 +526,7 @@ export default function PixelWorldApp({
             currentUserRef.current = user
             setCurrentUser(user)
             const isAdmin = user.role === 'admin' || isOwnerEmail(user.email)
-            nav(isAdmin ? 'admin' : 'canvas', user)
+            nav(isAdmin ? 'admin' : 'dashboard', user, { replace: true })
           }}
         />
       )}
@@ -491,7 +540,7 @@ export default function PixelWorldApp({
             currentUserRef.current = user
             setCurrentUser(user)
             const isAdmin = user.role === 'admin' || isOwnerEmail(user.email)
-            nav(isAdmin ? 'admin' : 'canvas', user)
+            nav(isAdmin ? 'admin' : 'dashboard', user, { replace: true })
           }}
         />
       )}

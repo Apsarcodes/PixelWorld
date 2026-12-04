@@ -27,7 +27,7 @@ const CITIES = [
 ]
 
 export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => void }) {
-  const [selectedCity, setSelectedCity] = useState('mumbai')
+  const [selectedCity, setSelectedCity] = useState('chennai')
   const [tiles, setTiles] = useState<CanvasTile[]>([])
   const [selectedTile, setSelectedTile] = useState<CanvasTile | null>(null)
   const [filterStatus, setFilterStatus] = useState('all')
@@ -42,23 +42,28 @@ export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => v
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
 
-  const fetchTiles = () => {
-    setIsLoading(true)
-    fetch(`/api/inventory/slots?city=${selectedCity}`)
+  const fetchTiles = (silent = false) => {
+    if (!silent) setIsLoading(true)
+    fetch(`/api/inventory/slots?city=${encodeURIComponent(selectedCity)}`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.tiles) {
           setTiles(data.tiles)
+          setSelectedTile((prev) =>
+            prev ? (data.tiles as CanvasTile[]).find((t) => t.id === prev.id) || prev : null,
+          )
         }
       })
       .catch(() => {})
       .finally(() => {
-        setIsLoading(false)
+        if (!silent) setIsLoading(false)
       })
   }
 
   useEffect(() => {
-    fetchTiles()
+    fetchTiles(false)
+    const interval = setInterval(() => fetchTiles(true), 15000)
+    return () => clearInterval(interval)
   }, [selectedCity])
 
   const handleAddSpace = async () => {
@@ -282,19 +287,39 @@ export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => v
               {filteredTiles.map((tile) => (
                 <div
                   key={tile.id}
-                  className="absolute rounded cursor-pointer hover:opacity-80 transition-opacity"
+                  className="absolute rounded overflow-hidden cursor-pointer hover:opacity-90 transition-all"
                   style={{
                     left: tile.x,
                     top: tile.y,
                     width: tile.w,
                     height: tile.h,
                     background: tile.type === 'ad' ? tile.color || '#00A882' : statusColors.available,
-                    border: tile.type === 'available' ? '2px dashed rgba(0,0,0,0.15)' : 'none',
-                    opacity: selectedTile?.id === tile.id ? 1 : 0.85,
-                    outline: selectedTile?.id === tile.id ? '3px solid #6C5FE6' : 'none',
+                    border:
+                      tile.type === 'ad'
+                        ? '3px solid #00A882'
+                        : '2px dashed rgba(0,0,0,0.15)',
+                    opacity: selectedTile?.id === tile.id ? 1 : 0.9,
+                    outline: selectedTile?.id === tile.id ? '4px solid #6C5FE6' : 'none',
                   }}
                   onClick={() => setSelectedTile(tile)}
-                />
+                >
+                  {tile.type === 'ad' && tile.creativeUrl ? (
+                    <>
+                      <img
+                        src={tile.creativeUrl}
+                        alt={tile.brand || 'Active Ad'}
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-[#00A882] text-white text-[14px] font-['Outfit'] font-black shadow">
+                        LIVE
+                      </span>
+                    </>
+                  ) : tile.type === 'ad' ? (
+                    <div className="w-full h-full flex items-center justify-center p-2 text-white font-['Outfit'] font-bold text-center text-sm">
+                      {tile.brand || 'Active Ad'}
+                    </div>
+                  ) : null}
+                </div>
               ))}
             </div>
           </div>
@@ -320,7 +345,14 @@ export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => v
                   ['Status', selectedTile.type === 'ad' ? 'Occupied / Active Ad' : 'Available for Rent'],
                   ['Position', `X: ${selectedTile.x}px, Y: ${selectedTile.y}px`],
                   ['Dimensions', `${selectedTile.w} × ${selectedTile.h} px`],
-                  ['Standard Tier', selectedTile.w === 100 ? 'Small (100×100)' : selectedTile.w === 400 ? 'Large (400×200)' : 'Medium (200×200)'],
+                  [
+                    'Standard Tier',
+                    selectedTile.size === 'small' || selectedTile.w <= 100
+                      ? 'Small (100×100)'
+                      : selectedTile.size === 'large' || selectedTile.w >= 400
+                        ? 'Large (400×200)'
+                        : 'Medium (200×200)',
+                  ],
                   ...(selectedTile.type === 'ad'
                     ? [
                         ['Advertiser', selectedTile.brand ?? '—'],

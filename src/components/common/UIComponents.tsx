@@ -1,11 +1,33 @@
 import React from 'react'
 
 export function PwLogo({ size = 'md', dark = false }: { size?: 'sm' | 'md' | 'lg'; dark?: boolean }) {
-  const sizes = { sm: 'text-base', md: 'text-xl', lg: 'text-3xl' }
+  const imgHeights = { sm: 'h-6', md: 'h-8', lg: 'h-11' }
+  const iconSizes = { sm: 'w-6 h-6', md: 'w-8 h-8', lg: 'w-10 h-10' }
+  const textSizes = { sm: 'text-base', md: 'text-xl', lg: 'text-3xl' }
+
+  if (dark) {
+    return (
+      <span className="inline-flex items-center gap-2.5 select-none">
+        <img
+          src="/pixelword-icon.png"
+          alt="PixelWord"
+          className={`${iconSizes[size]} rounded-lg object-contain shrink-0`}
+        />
+        <span className={`font-['Outfit'] font-black tracking-tight ${textSizes[size]}`}>
+          <span className="text-white">Pixel</span>
+          <span className="text-white/80">Word</span>
+        </span>
+      </span>
+    )
+  }
+
   return (
-    <span className={`font-['Outfit'] font-black tracking-tight ${sizes[size]}`}>
-      <span className={dark ? 'text-white' : 'text-[#6C5FE6]'}>Pixel</span>
-      <span className={dark ? 'text-white/70' : 'text-foreground'}>Word</span>
+    <span className="inline-flex items-center select-none">
+      <img
+        src="/pixelword-logo.png"
+        alt="PixelWord"
+        className={`${imgHeights[size]} w-auto object-contain shrink-0`}
+      />
     </span>
   )
 }

@@ -56,6 +56,7 @@ export function CheckoutScreen({
   const [showTaxInvoice, setShowTaxInvoice] = useState(false)
   const [countdown, setCountdown] = useState(15 * 60) // 15-minute lock timer
   const [utrNumber, setUtrNumber] = useState('')
+  const [showManualUtr, setShowManualUtr] = useState(false)
   const [isConfirming, setIsConfirming] = useState(false)
   const [copiedVpa, setCopiedVpa] = useState(false)
 
@@ -86,6 +87,7 @@ export function CheckoutScreen({
     checkoutUrl?: string
     upiIntentUrl?: string
     upiQrString?: string
+    liveGateway?: boolean
   } | null>(null)
 
   // Countdown timer for 15-minute reservation lock
@@ -97,7 +99,7 @@ export function CheckoutScreen({
     return () => clearInterval(timer)
   }, [showUpiModal, paymentSuccess])
 
-  // Polling for real-time payment confirmation via YouPI-PG or Admin bank verification
+  // Polling for real-time payment confirmation via gateway webhook or bank verification
   useEffect(() => {
     if ((!showUpiModal && !pendingVerification) || paymentSuccess || !paymentDetails?.paymentId) return
 
@@ -115,6 +117,7 @@ export function CheckoutScreen({
             setPaymentSuccess(true)
             onPaymentConfirmed?.()
           } else if (data.status === 'failed') {
+            setShowUpiModal(false)
             setPendingVerification(false)
             setError('Payment verification failed or was rejected. Please verify your UPI transaction and retry.')
           }
@@ -122,7 +125,7 @@ export function CheckoutScreen({
       } catch {
         // Continue polling
       }
-    }, 4500)
+    }, 2500)
 
     return () => clearInterval(pollInterval)
   }, [showUpiModal, pendingVerification, paymentSuccess, paymentDetails])
@@ -247,6 +250,7 @@ export function CheckoutScreen({
         credentials: 'include',
         body: JSON.stringify({
           campaignId: resolvedCampaign?.id && resolvedCampaign.id !== 'guest-draft' ? resolvedCampaign.id : 1,
+          campaignName: resolvedCampaign?.name || resolvedCampaign?.brandName,
           slotId: resolvedCampaign?.slotId || 1,
           durationDays: pricing.durationDays,
           sizeCategory: pricing.sizeCategory,
@@ -272,7 +276,9 @@ export function CheckoutScreen({
         checkoutUrl: data.checkoutUrl,
         upiIntentUrl: data.upiIntentUrl,
         upiQrString: data.upiQrString,
+        liveGateway: Boolean(data.liveGateway),
       })
+      setShowManualUtr(!data.liveGateway)
 
       setShowUpiModal(true)
     } catch (err) {
@@ -413,7 +419,7 @@ export function CheckoutScreen({
             <span className="font-semibold text-foreground">
               {campaign?.brandName || 'your campaign'}
             </span>{' '}
-            has been processed securely via YouPI-PG.
+            has been verified and confirmed via UPI.
           </p>
           <div className="rounded-xl border border-black/6 bg-[#EDF0F8] p-4 text-xs font-['JetBrains_Mono'] space-y-1.5 text-left">
             <div>
@@ -586,7 +592,7 @@ export function CheckoutScreen({
                 ['Ad Space ID', campaign?.slotIdentifier || `CHN-A-${campaign?.slotId || 1024}`],
                 ['Size / Dimensions', `${pricing.dimensions} (${pricing.sizeCategory})`],
                 ['Duration', `${pricing.durationDays} Day${pricing.durationDays !== 1 ? 's' : ''}`],
-                ['Payment Gateway', 'YouPI-PG (Direct Peer-to-Bank)'],
+                ['Payment Method', 'Direct Bank UPI & QR'],
               ].map(([k, v]) => (
                 <div
                   key={k}
@@ -743,7 +749,7 @@ export function CheckoutScreen({
                   </div>
                   <div>
                     <div className="text-sm font-['Outfit'] font-bold text-foreground">
-                      YouPI-PG Instant Settlement
+                      Instant UPI &amp; QR Settlement
                     </div>
                     <div className="text-xs text-muted-foreground">
                       Scan dynamic UPI QR or pay via GPay, PhonePe, Paytm with 0% platform fees
@@ -878,11 +884,11 @@ export function CheckoutScreen({
                 <>Complete Sign In Left to Pay</>
               ) : loading ? (
                 <>
-                  <Loader2 size={16} className="animate-spin" /> Initializing YouPI-PG…
+                  <Loader2 size={16} className="animate-spin" /> Preparing Payment…
                 </>
               ) : (
                 <>
-                  Pay with YouPI-PG <ArrowRight size={16} />
+                  Pay ₹{pricing.totalAmount.toLocaleString()} <ArrowRight size={16} />
                 </>
               )}
             </PrimaryBtn>
@@ -915,7 +921,7 @@ export function CheckoutScreen({
         </div>
       </div>
 
-      {/* YouPI-PG Interactive UPI Modal */}
+      {/* Interactive UPI QR Modal */}
       {showUpiModal && paymentDetails && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4">
           <div className="bg-card border border-black/10 rounded-3xl max-w-md w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl relative animate-in fade-in zoom-in-95 duration-200">
@@ -1017,11 +1023,39 @@ export function CheckoutScreen({
               </div>
             )}
 
-            {/* Strict 12-Digit UTR Verification Card */}
+            {/* Live auto-verification status bar */}
+            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-[#00A882]/8 border border-[#00A882]/20 px-3 py-2 text-[11px] font-['Outfit'] text-[#007A5E]">
+              <span className="flex items-center gap-2 font-semibold">
+                <Loader2 size={13} className="animate-spin shrink-0" />
+                Waiting for payment — QR closes automatically once settled
+              </span>
+            </div>
+
+            {paymentDetails.liveGateway && paymentDetails.checkoutUrl && (
+              <a
+                href={paymentDetails.checkoutUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mb-3 w-full py-2.5 px-4 rounded-xl bg-[#00A882] hover:bg-[#009472] text-white text-xs font-['Outfit'] font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
+              >
+                Open Instant Auto-Verify Portal <ExternalLink size={14} />
+              </a>
+            )}
+
+            {/* 12-Digit UTR Verification Fallback */}
+            {paymentDetails.liveGateway && !showManualUtr ? (
+              <button
+                type="button"
+                onClick={() => setShowManualUtr(true)}
+                className="w-full py-2 text-center text-[11px] font-['Outfit'] font-semibold text-muted-foreground hover:text-[#6C5FE6] cursor-pointer"
+              >
+                Already paid and want to submit 12-digit UTR manually?
+              </button>
+            ) : (
             <div className="p-3.5 rounded-2xl bg-[#6C5FE6]/6 border border-[#6C5FE6]/20 space-y-3 mb-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-['Outfit'] font-bold text-foreground">
-                  Step 2: Enter 12-Digit UPI UTR Number
+                  {paymentDetails.liveGateway ? 'Optional: Enter 12-Digit UPI UTR' : 'Step 2: Enter 12-Digit UPI UTR Number'}
                 </span>
                 <span className="text-[10px] text-[#6C5FE6] font-semibold font-['JetBrains_Mono']">
                   Required After Paying
@@ -1058,6 +1092,7 @@ export function CheckoutScreen({
                 </button>
               </div>
             </div>
+            )}
 
             {/* Status indicator */}
             <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground font-['Inter'] py-1">

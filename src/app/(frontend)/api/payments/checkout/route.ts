@@ -20,6 +20,7 @@ export async function POST(request: Request) {
 
     const body = (await request.json()) as Record<string, unknown>
     const campaignId = body.campaignId as string | number
+    const campaignName = typeof body.campaignName === 'string' ? body.campaignName : undefined
     const slotId = (body.slotId as string | number) || 1
     const durationDays = Number(body.durationDays) || 30
     const sizeCategory = (body.sizeCategory as any) || 'medium'
@@ -48,6 +49,7 @@ export async function POST(request: Request) {
       userId: user.id,
       organizationId: organizationId as string | number,
       campaignId,
+      campaignName,
       slotId,
       durationDays,
       sizeCategory,

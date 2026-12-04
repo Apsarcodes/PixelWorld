@@ -95,14 +95,27 @@ export async function POST(request: Request) {
         }
       }
 
-      // Lock inventory slot directly if a DB slot exists for slotId
+      // Lock inventory slot directly ONLY if DB slot matches requested city
       try {
         const dbSlot = (await payload.findByID({
           collection: 'inventory-slots' as any,
           id: slotId,
+          depth: 1,
           overrideAccess: true,
         })) as any
-        if (dbSlot) {
+        const slotCityObj = dbSlot?.city && typeof dbSlot.city === 'object' ? dbSlot.city : null
+        const slotCityNorm = String(slotCityObj?.slug || slotCityObj?.name || '')
+          .toLowerCase()
+          .replace(/\s+ncr$/i, '')
+          .trim()
+        const reqCityNorm = city.toLowerCase().replace(/\s+ncr$/i, '').trim()
+        const cityMatches =
+          !slotCityNorm ||
+          slotCityNorm === reqCityNorm ||
+          slotCityNorm.includes(reqCityNorm) ||
+          reqCityNorm.includes(slotCityNorm)
+
+        if (dbSlot && cityMatches) {
           const lockActive =
             dbSlot.status === 'reserved' &&
             dbSlot.reservedUntil &&

@@ -121,7 +121,7 @@ export async function POST(request: Request) {
     const subtotal = Number(body.subtotal) || Math.round(totalAmount / 1.18)
     const gstAmount = Number(body.gstAmount) || Math.max(0, totalAmount - subtotal)
     const campaignName = sanitizeString(body.campaignName || `Campaign #${validCampaignId || ''}`, 120)
-    const city = sanitizeString(body.city || 'Mumbai', 60)
+    const city = sanitizeString(body.city || '', 60)
     const days = Math.max(1, Number(body.days) || 1)
 
     // Check if an external payment gateway webhook or live API confirms settlement
@@ -209,19 +209,39 @@ export async function POST(request: Request) {
       })
     }
 
-    // Hold slot temporarily as 'reserved' (NOT occupied/published) pending bank confirmation
+    // Hold slot temporarily as 'reserved' (NOT occupied/published) ONLY if slot matches booked city
     if (slotId) {
       try {
-        await payload.update({
+        const dbSlot = (await payload.findByID({
           collection: 'inventory-slots' as any,
           id: slotId,
-          data: {
-            status: 'reserved',
-            reservedBy: user.id,
-            reservedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-          },
+          depth: 1,
           overrideAccess: true,
-        })
+        })) as any
+        const slotCityObj = dbSlot?.city && typeof dbSlot.city === 'object' ? dbSlot.city : null
+        const slotCityNorm = String(slotCityObj?.slug || slotCityObj?.name || '')
+          .toLowerCase()
+          .replace(/\s+ncr$/i, '')
+          .trim()
+        const reqCityNorm = city.toLowerCase().replace(/\s+ncr$/i, '').trim()
+        const cityMatches =
+          !reqCityNorm ||
+          !slotCityNorm ||
+          slotCityNorm === reqCityNorm ||
+          slotCityNorm.includes(reqCityNorm) ||
+          reqCityNorm.includes(slotCityNorm)
+        if (dbSlot && cityMatches && dbSlot.status !== 'occupied') {
+          await payload.update({
+            collection: 'inventory-slots' as any,
+            id: dbSlot.id,
+            data: {
+              status: 'reserved',
+              reservedBy: user.id,
+              reservedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            },
+            overrideAccess: true,
+          })
+        }
       } catch {
         // Virtual slot fallback
       }

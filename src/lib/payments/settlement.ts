@@ -134,18 +134,45 @@ export async function finalizeVerifiedPaymentSettlement({
     }
   }
 
-  // 4. Mark inventory slot occupied if a valid DB slot exists
+  // 4. Mark inventory slot occupied ONLY if a valid DB slot exists AND belongs to the booked city
   if (slotId) {
     try {
-      await payload.update({
+      const existingSlot = (await payload.findByID({
         collection: 'inventory-slots' as any,
         id: slotId,
-        data: {
-          status: 'occupied',
-          ...(campaignId ? { activeCampaign: campaignId } : {}),
-        },
+        depth: 1,
         overrideAccess: true,
-      })
+      })) as any
+
+      const slotCityObj =
+        existingSlot?.city && typeof existingSlot.city === 'object' ? existingSlot.city : null
+      const slotCityNorm = String(slotCityObj?.slug || slotCityObj?.name || '')
+        .toLowerCase()
+        .replace(/\s+ncr$/i, '')
+        .trim()
+      const metaCityNorm = String(meta.city || '')
+        .toLowerCase()
+        .replace(/\s+ncr$/i, '')
+        .trim()
+
+      const cityMatches =
+        !metaCityNorm ||
+        !slotCityNorm ||
+        slotCityNorm === metaCityNorm ||
+        slotCityNorm.includes(metaCityNorm) ||
+        metaCityNorm.includes(slotCityNorm)
+
+      if (existingSlot && cityMatches) {
+        await payload.update({
+          collection: 'inventory-slots' as any,
+          id: existingSlot.id,
+          data: {
+            status: 'occupied',
+            ...(campaignId ? { activeCampaign: campaignId } : {}),
+          },
+          overrideAccess: true,
+        })
+      }
     } catch (slotErr) {
       console.warn('[Payment Settlement] Slot status note:', slotErr)
     }
@@ -190,7 +217,7 @@ export async function finalizeVerifiedPaymentSettlement({
       customerName: customerName || recipientEmail.split('@')[0],
       invoiceNumber,
       campaignName: String(meta.campaignName || `Campaign #${campaignId || ''}`),
-      city: String(meta.city || 'Mumbai'),
+      city: String(meta.city || 'India'),
       days: Number(meta.days) || 1,
       subtotal,
       gstAmount,
