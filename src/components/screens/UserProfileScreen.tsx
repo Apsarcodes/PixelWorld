@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { AlertTriangle, ArrowLeft, Check, Laptop, Layers, LayoutDashboard, LogOut, Phone, Settings, Shield, Smartphone, Users } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, Laptop, Layers, LayoutDashboard, LogOut, Phone, Settings, Shield, Users } from 'lucide-react'
 import type { Screen, AppUser, TeamMember } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { previewAuthorizationHeaders } from '@/lib/session'
@@ -86,6 +86,12 @@ export function UserProfileScreen({
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
+  const [pwSaving, setPwSaving] = useState(false)
+  const [pwError, setPwError] = useState('')
+  const [pwSaved, setPwSaved] = useState(false)
   const [sessionDevice] = useState(() => getBrowserSessionLabel())
 
   useEffect(() => {
@@ -173,6 +179,53 @@ export function UserProfileScreen({
       setSaveError(err instanceof Error ? err.message : 'Unable to save profile.')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPwError('')
+    setPwSaved(false)
+    if (!currentPassword || !newPassword || !confirmNewPassword) {
+      setPwError('All three password fields are required.')
+      return
+    }
+    if (newPassword.length < 8) {
+      setPwError('New password must be at least 8 characters long.')
+      return
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwError('New password and confirmation do not match.')
+      return
+    }
+    setPwSaving(true)
+    try {
+      const res = await fetch('/api/app-auth/change-password', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...previewAuthorizationHeaders(),
+        },
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+          confirmPassword: confirmNewPassword,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to update password.')
+      }
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmNewPassword('')
+      setPwSaved(true)
+      setTimeout(() => setPwSaved(false), 3500)
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : 'Unable to update password.')
+    } finally {
+      setPwSaving(false)
     }
   }
 
@@ -356,21 +409,32 @@ export function UserProfileScreen({
                 </div>
               </div>
 
-              {/* Danger zone */}
+              {/* Session & Support */}
               <div className="rounded-2xl border border-red-200 bg-red-50/50 p-6">
                 <div className="font-['Outfit'] font-bold text-sm text-red-600 mb-1">
-                  Danger Zone
+                  Account &amp; Session Controls
                 </div>
-                <div className="text-xs text-red-500 font-['Inter'] mb-4">
-                  These actions are irreversible. Proceed with caution.
+                <div className="text-xs text-muted-foreground font-['Inter'] mb-4">
+                  Sign out of this session immediately, or contact{' '}
+                  <a href="mailto:support@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
+                    support@pixelword.in
+                  </a>{' '}
+                  if you need full account archival/deletion after active GST invoices are settled.
                 </div>
-                <div className="flex gap-3">
-                  <button className="px-4 py-2 rounded-xl border border-red-200 bg-white text-red-500 text-sm font-['Outfit'] font-semibold hover:bg-red-50 transition-all">
-                    Deactivate Account
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="px-4 py-2 rounded-xl border border-red-200 bg-white text-red-600 text-sm font-['Outfit'] font-semibold hover:bg-red-50 transition-all cursor-pointer"
+                  >
+                    Sign Out of Account
                   </button>
-                  <button className="px-4 py-2 rounded-xl border border-red-300 bg-red-500 text-white text-sm font-['Outfit'] font-semibold hover:bg-red-600 transition-all">
-                    Delete Account
-                  </button>
+                  <a
+                    href={`mailto:support@pixelword.in?subject=${encodeURIComponent(`Account Deletion Request — ${user.email}`)}`}
+                    className="px-4 py-2 rounded-xl border border-black/10 bg-white text-foreground text-sm font-['Outfit'] font-semibold hover:bg-black/5 transition-all"
+                  >
+                    Request Account Deletion
+                  </a>
                 </div>
               </div>
             </div>
@@ -384,97 +448,109 @@ export function UserProfileScreen({
                   Security
                 </h2>
                 <p className="text-sm text-muted-foreground font-['Inter']">
-                  Manage your password and two-factor authentication.
+                  Manage your password and verified login methods.
                 </p>
               </div>
 
               <div className="rounded-2xl border border-black/8 bg-card p-7 space-y-6">
-                <div>
+                <form onSubmit={handleChangePassword}>
                   <h3 className="font-['Outfit'] font-bold text-base text-foreground mb-4">
                     Change Password
                   </h3>
+                  {pwError && (
+                    <div className="mb-4 max-w-md p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-600 font-['Inter'] flex items-center gap-2">
+                      <AlertTriangle size={14} className="shrink-0" />
+                      <span>{pwError}</span>
+                    </div>
+                  )}
+                  {pwSaved && (
+                    <div className="mb-4 max-w-md p-3 rounded-xl bg-[#00A882]/10 border border-[#00A882]/20 text-xs text-[#00A882] font-['Outfit'] font-bold flex items-center gap-2">
+                      <Check size={14} className="shrink-0" />
+                      <span>Password updated successfully!</span>
+                    </div>
+                  )}
                   <div className="space-y-4 max-w-md">
-                    {['Current password', 'New password', 'Confirm new password'].map((lbl) => (
-                      <div key={lbl}>
-                        <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
-                          {lbl}
-                        </label>
-                        <input
-                          type="password"
-                          placeholder="••••••••"
-                          className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 focus:bg-white transition-colors"
-                        />
-                      </div>
-                    ))}
-                    <PrimaryBtn small>
-                      <Check size={13} /> Update password
-                    </PrimaryBtn>
+                    <div>
+                      <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
+                        Current password
+                      </label>
+                      <input
+                        type="password"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        placeholder="Enter current password"
+                        className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 focus:bg-white transition-colors"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
+                        New password
+                      </label>
+                      <input
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="At least 8 characters"
+                        className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 focus:bg-white transition-colors"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-['Outfit'] font-semibold text-muted-foreground mb-1.5">
+                        Confirm new password
+                      </label>
+                      <input
+                        type="password"
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        placeholder="Re-enter new password"
+                        className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 focus:bg-white transition-colors"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={pwSaving}
+                      className="px-4 py-2.5 rounded-xl bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white text-xs font-['Outfit'] font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <Check size={13} /> {pwSaving ? 'Updating...' : 'Update password'}
+                    </button>
                   </div>
-                </div>
+                </form>
 
                 <div className="border-t border-black/6 pt-6">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h3 className="font-['Outfit'] font-bold text-base text-foreground">
-                        Two-Factor Authentication
+                        Session &amp; Reset Protection
                       </h3>
                       <p className="text-xs text-muted-foreground font-['Inter'] mt-0.5">
-                        Add an extra layer of security with an authenticator app or SMS.
+                        Account sessions are secured with HTTP-only cookies and email OTP password reset challenges.
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-50 border border-amber-200">
-                      <AlertTriangle size={13} className="text-amber-500" />
-                      <span className="text-xs text-amber-700 font-['Outfit'] font-semibold">
-                        Not enabled
+                    <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#00A882]/10 border border-[#00A882]/20 shrink-0 self-start">
+                      <Shield size={13} className="text-[#00A882]" />
+                      <span className="text-xs text-[#00A882] font-['Outfit'] font-semibold">
+                        Active
                       </span>
                     </div>
-                  </div>
-                  <div className="flex gap-3 mt-4">
-                    <GhostBtn small>
-                      <Smartphone size={13} /> Enable via SMS
-                    </GhostBtn>
-                    <GhostBtn small>
-                      <Shield size={13} /> Use authenticator app
-                    </GhostBtn>
                   </div>
                 </div>
 
                 <div className="border-t border-black/6 pt-6">
                   <h3 className="font-['Outfit'] font-bold text-base text-foreground mb-3">
-                    Connected Accounts
+                    Verified Sign-In Identity
                   </h3>
                   <div className="flex items-center justify-between p-4 rounded-xl border border-black/8 bg-[#F5F7FC]">
-                    <div className="flex items-center gap-3">
-                      <svg width="20" height="20" viewBox="0 0 18 18" fill="none">
-                        <path
-                          d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"
-                          fill="#4285F4"
-                        />
-                        <path
-                          d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"
-                          fill="#34A853"
-                        />
-                        <path
-                          d="M3.964 10.706A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.706V4.962H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.038l3.007-2.332z"
-                          fill="#FBBC05"
-                        />
-                        <path
-                          d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.962L3.964 7.294C4.672 5.163 6.656 3.58 9 3.58z"
-                          fill="#EA4335"
-                        />
-                      </svg>
-                      <div>
-                        <div className="text-sm font-['Outfit'] font-semibold text-foreground">
-                          Google
-                        </div>
-                        <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">
-                          arjun@gmail.com · Connected
-                        </div>
+                    <div>
+                      <div className="text-sm font-['Outfit'] font-semibold text-foreground">
+                        Primary Account Email
+                      </div>
+                      <div className="text-xs text-muted-foreground font-['JetBrains_Mono'] mt-0.5">
+                        {user.email} · Authenticated ({user.role === 'admin' ? 'Admin' : user.accountType || 'Advertiser'})
                       </div>
                     </div>
-                    <button className="text-xs text-red-500 font-['Outfit'] font-semibold hover:underline">
-                      Disconnect
-                    </button>
+                    <span className="px-2.5 py-1 rounded-full bg-[#00A882]/12 text-[#00A882] text-[11px] font-['Outfit'] font-bold">
+                      Verified
+                    </span>
                   </div>
                 </div>
               </div>

@@ -90,7 +90,11 @@ export interface CityCard {
   slug?: string
   ads: number
   available: number
+  availablePct?: number
+  totalSpaces?: number
   occupancy: number
+  impressions?: number
+  clicks?: number
   icon: string
 }
 

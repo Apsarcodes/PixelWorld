@@ -24,8 +24,12 @@ const INITIAL_CITY_CARDS: CityCard[] = CITY_SEO_DATA.map((c) => ({
   slug: c.slug,
   icon: c.icon,
   ads: 0,
-  available: 100,
+  available: 30,
+  availablePct: 100,
+  totalSpaces: 30,
   occupancy: 0,
+  impressions: 0,
+  clicks: 0,
 }))
 
 export function CountryScreen({
@@ -36,17 +40,25 @@ export function CountryScreen({
   onSelectCity?: (city: string) => void
 }) {
   const [cities, setCities] = useState<CityCard[]>(INITIAL_CITY_CARDS)
+  const [totals, setTotals] = useState<{
+    totalAds: number
+    totalAvailable: number
+    avgOccupancy: number
+    totalImpressions: number
+    totalClicks: number
+  } | null>(null)
   const [search, setSearch] = useState('')
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
     let isMounted = true
     setIsLoading(true)
-    fetch('/api/inventory/cities')
+    fetch('/api/inventory/cities', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (isMounted && data?.cities && data.cities.length > 0) {
           setCities(data.cities)
+          if (data.totals) setTotals(data.totals)
         }
       })
       .catch(() => {})
@@ -62,12 +74,14 @@ export function CountryScreen({
     c.name.toLowerCase().includes(search.toLowerCase())
   )
 
-  const totalAds = cities.reduce((acc, c) => acc + (c.ads || 0), 0)
-  const totalAvailable = cities.reduce((acc, c) => acc + (c.available ?? 100), 0)
-  const avgOccupancy = Math.round(
-    cities.reduce((acc, c) => acc + (c.occupancy || 0), 0) / (cities.length || 1)
-  )
-  const totalImpressions = totalAds > 0 ? (totalAds * 250).toLocaleString() : '0'
+  const totalAds = totals ? totals.totalAds : cities.reduce((acc, c) => acc + (c.ads || 0), 0)
+  const totalAvailable = totals ? totals.totalAvailable : cities.reduce((acc, c) => acc + (c.available ?? 30), 0)
+  const avgOccupancy = totals
+    ? totals.avgOccupancy
+    : Math.round(cities.reduce((acc, c) => acc + (c.occupancy || 0), 0) / (cities.length || 1))
+  const totalImpressions = (
+    totals ? totals.totalImpressions : cities.reduce((acc, c) => acc + (c.impressions || 0), 0)
+  ).toLocaleString('en-IN')
   return (
     <div className="min-h-screen bg-background">
       <header className="flex items-center justify-between px-8 py-4 border-b border-black/6 bg-[rgba(245,247,252,0.95)] backdrop-blur-xl sticky top-0 z-50">
@@ -151,9 +165,9 @@ export function CountryScreen({
           <StatCard label="Available Spaces" value={totalAvailable.toLocaleString()} icon={Grid3X3} />
           <StatCard label="Avg. Occupancy" value={`${avgOccupancy}%`} icon={Users} />
           <StatCard
-            label="Avg. Daily Impressions"
-            value={totalImpressions}
-            sub="across all canvases"
+            label="Tracked Impressions"
+            value={isLoading ? '...' : totalImpressions}
+            sub="live across canvases"
             icon={Eye}
           />
         </div>
@@ -195,10 +209,18 @@ export function CountryScreen({
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-xs text-muted-foreground font-['JetBrains_Mono']">
-                    Space Available
+                    Open Spaces
                   </span>
                   <span className="text-sm font-['Outfit'] font-bold text-[#00A882]">
-                    {city.available}%
+                    {isLoading ? '...' : `${city.available} slots`}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-xs text-muted-foreground font-['JetBrains_Mono']">
+                    Availability
+                  </span>
+                  <span className="text-xs font-['JetBrains_Mono'] text-muted-foreground">
+                    {isLoading ? '...' : `${city.availablePct ?? 100}% free`}
                   </span>
                 </div>
               </div>

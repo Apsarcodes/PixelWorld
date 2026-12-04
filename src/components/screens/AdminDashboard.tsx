@@ -1280,8 +1280,8 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                     <div className="space-y-4 text-sm font-['Outfit']">
                       <div className="flex items-center justify-between py-3 border-b border-black/5">
                         <div>
-                          <div className="font-semibold text-foreground">Primary Super-Admin</div>
-                          <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">apsarworks@gmail.com</div>
+                          <div className="font-semibold text-foreground">Authorized Super-Admins</div>
+                          <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">{ADMIN_EMAILS.join(' · ')}</div>
                         </div>
                         <Badge color="purple">Owner & Super-Admin</Badge>
                       </div>
