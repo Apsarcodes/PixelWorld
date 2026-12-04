@@ -25,6 +25,7 @@ export function AdminModeration({ onNavigate }: { onNavigate: (s: Screen) => voi
       .then((data) => {
         if (data?.campaigns) {
           setCampaigns(data.campaigns)
+          setSelectedIndex(0)
         }
       })
       .catch(() => {})
@@ -38,7 +39,13 @@ export function AdminModeration({ onNavigate }: { onNavigate: (s: Screen) => voi
   const currentCampaign = campaigns[selectedIndex] ?? null
 
   const handleModeration = async (modAction: 'approve' | 'reject' | 'flag') => {
-    if (!currentCampaign) return
+    if (!currentCampaign || !currentCampaign.id) {
+      setStatusMessage({
+        type: 'error',
+        text: 'This draft record is missing a valid Campaign ID.',
+      })
+      return
+    }
     setIsSubmitting(true)
     setStatusMessage(null)
 
@@ -131,8 +138,20 @@ export function AdminModeration({ onNavigate }: { onNavigate: (s: Screen) => voi
             {/* Creative preview */}
             <div>
               <div className="rounded-2xl border border-black/8 bg-card overflow-hidden mb-4">
-                <div className="aspect-video bg-[#EDF0F8] relative">
-                  <CreativeImage campaign={currentCampaign} sizes="(max-width: 1200px) 50vw, 600px" />
+                <div className="aspect-video bg-[#EDF0F8] relative flex items-center justify-center">
+                  {currentCampaign.creative?.url ? (
+                    <CreativeImage campaign={currentCampaign} sizes="(max-width: 1200px) 50vw, 600px" />
+                  ) : (
+                    <div className="text-center px-6">
+                      <AlertTriangle size={28} className="mx-auto text-amber-500 mb-2" />
+                      <div className="text-xs font-['Outfit'] font-bold text-foreground">
+                        No creative image attached
+                      </div>
+                      <div className="text-[11px] font-['Inter'] text-muted-foreground mt-0.5">
+                        The media asset was deleted or missing for this draft.
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -81,9 +81,12 @@ export async function GET(request: Request) {
       createdAt: u.createdAt,
     }))
 
-    const totalCampaigns = allCampaigns.totalDocs || 0
-    const activeCampaigns = allCampaigns.docs.filter((c: any) => c._status === 'published').length
-    const pendingReviews = allCampaigns.docs.filter((c: any) => c._status !== 'published').length
+    const validCampaignDocs = allCampaigns.docs.filter(
+      (c: any) => c?.id !== null && c?.id !== undefined,
+    )
+    const totalCampaigns = validCampaignDocs.length
+    const activeCampaigns = validCampaignDocs.filter((c: any) => c._status === 'published').length
+    const pendingReviews = validCampaignDocs.filter((c: any) => c._status !== 'published').length
 
     // Real impressions and clicks per campaign
     const campaignAnalyticsMap: Record<string, { impressions: number; clicks: number }> = {}
@@ -103,7 +106,7 @@ export async function GET(request: Request) {
     const avgCtr =
       totalImpressions > 0 ? `${((totalClicks / totalImpressions) * 100).toFixed(1)}%` : '0.0%'
 
-    const serializedCampaigns = allCampaigns.docs.map((c: any) => ({
+    const serializedCampaigns = validCampaignDocs.map((c: any) => ({
       id: c.id,
       name: c.name || `Campaign #${c.id}`,
       brandName: c.brandName || '',

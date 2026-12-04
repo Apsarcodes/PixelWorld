@@ -84,7 +84,8 @@ export async function GET(request: Request) {
     sort: '-updatedAt',
   })
 
-  return Response.json({ campaigns: result.docs.map((doc) => serializeCampaign(doc)) })
+  const validDocs = result.docs.filter((doc) => doc?.id !== null && doc?.id !== undefined)
+  return Response.json({ campaigns: validDocs.map((doc) => serializeCampaign(doc)) })
 }
 
 export async function POST(request: Request) {

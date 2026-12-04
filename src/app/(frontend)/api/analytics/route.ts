@@ -27,7 +27,9 @@ export async function GET(request: Request) {
       sort: '-updatedAt',
     })
 
-    const campaignIds = campaignsResult.docs.map((c) => String(c.id))
+    const campaignIds = campaignsResult.docs
+      .filter((c) => c?.id !== null && c?.id !== undefined)
+      .map((c) => String(c.id))
     const byCampaign: Record<string, { impressions: number; clicks: number; ctr: number }> = {}
     for (const cid of campaignIds) {
       byCampaign[cid] = { impressions: 0, clicks: 0, ctr: 0 }

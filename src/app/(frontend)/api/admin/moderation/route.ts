@@ -26,41 +26,86 @@ export async function GET(request: Request) {
     }
 
     const payload = await getPayloadClient()
-    const campaigns = await payload.find({
-      collection: 'campaigns',
-      draft: true,
-      where: {
-        _status: { equals: 'draft' },
-      },
-      limit: 50,
-      depth: 1,
-      sort: '-updatedAt',
-      overrideAccess: true,
-    })
+    const [directDrafts, versionDrafts] = await Promise.all([
+      payload.find({
+        collection: 'campaigns',
+        draft: false,
+        where: {
+          _status: { equals: 'draft' },
+        },
+        limit: 50,
+        depth: 1,
+        sort: '-updatedAt',
+        overrideAccess: true,
+      }),
+      payload.find({
+        collection: 'campaigns',
+        draft: true,
+        where: {
+          _status: { equals: 'draft' },
+        },
+        limit: 50,
+        depth: 1,
+        sort: '-updatedAt',
+        overrideAccess: true,
+      }),
+    ])
 
-    const serialized = campaigns.docs.map((c: any) => ({
-      id: c.id,
-      name: c.name,
-      brandName: c.brandName,
-      headline: c.headline,
-      description: c.description ?? '',
-      callToAction: c.callToAction,
-      width: c.width,
-      height: c.height,
-      startsAt: c.startsAt,
-      endsAt: c.endsAt,
-      status: c._status || 'draft',
-      creative:
-        c.creative && typeof c.creative === 'object'
-          ? {
-              id: c.creative.id,
-              url: c.creative.externalURL || c.creative.url,
-              alt: c.creative.alt,
-              width: c.creative.width,
-              height: c.creative.height,
-            }
-          : { id: c.creative },
-    }))
+    // Deduplicate by valid non-null parent campaign ID (skip orphaned version rows where id/parent is null)
+    const byId = new Map<string, any>()
+    for (const c of directDrafts.docs as any[]) {
+      if (c?.id !== null && c?.id !== undefined) {
+        byId.set(String(c.id), c)
+      }
+    }
+    for (const c of versionDrafts.docs as any[]) {
+      if (c?.id !== null && c?.id !== undefined) {
+        const existing = byId.get(String(c.id))
+        byId.set(String(c.id), {
+          ...existing,
+          ...c,
+          creative: c.creative && typeof c.creative === 'object' ? c.creative : existing?.creative,
+        })
+      }
+    }
+
+    const serialized = await Promise.all(
+      Array.from(byId.values()).map(async (c: any) => {
+        let creativeObj = c.creative && typeof c.creative === 'object' ? c.creative : null
+        if (!creativeObj && c.creative) {
+          try {
+            creativeObj = await payload.findByID({
+              collection: 'media',
+              id: c.creative,
+              overrideAccess: true,
+            })
+          } catch {}
+        }
+
+        return {
+          id: c.id,
+          name: c.name,
+          brandName: c.brandName,
+          headline: c.headline,
+          description: c.description ?? '',
+          callToAction: c.callToAction,
+          width: c.width,
+          height: c.height,
+          startsAt: c.startsAt,
+          endsAt: c.endsAt,
+          status: c._status || 'draft',
+          creative: creativeObj
+            ? {
+                id: creativeObj.id,
+                url: creativeObj.externalURL || creativeObj.url || null,
+                alt: creativeObj.alt,
+                width: creativeObj.width,
+                height: creativeObj.height,
+              }
+            : { id: c.creative ?? null, url: null },
+        }
+      }),
+    )
 
     return Response.json({
       ok: true,
