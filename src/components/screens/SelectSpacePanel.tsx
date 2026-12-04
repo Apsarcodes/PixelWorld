@@ -27,26 +27,37 @@ export function SelectSpacePanel({
   space,
   onClose,
   onContinue,
+  defaultSize,
+  defaultDuration,
 }: {
   space: CanvasTile
   onClose: () => void
   onContinue: (config: SelectedSpaceConfig) => void
+  defaultSize?: SizeCategory
+  defaultDuration?: number
 }) {
   const initialSize: SizeCategory = useMemo(() => {
+    if (defaultSize) return defaultSize
     if (space.size === 'small' || space.w <= 100) return 'small'
     if (space.size === 'large' || space.w >= 400) return 'large'
     return 'medium'
-  }, [space])
+  }, [space, defaultSize])
 
   const [selectedSize, setSelectedSize] = useState<SizeCategory>(initialSize)
 
   React.useEffect(() => {
+    if (defaultSize) {
+      setSelectedSize(defaultSize)
+      return
+    }
     if (space.size === 'small' || space.w <= 100) setSelectedSize('small')
     else if (space.size === 'large' || space.w >= 400) setSelectedSize('large')
     else setSelectedSize('medium')
-  }, [space])
+  }, [space, defaultSize])
 
-  const [duration, setDuration] = useState<number>(1)
+  const [duration, setDuration] = useState<number>(() =>
+    defaultDuration && defaultDuration >= 1 ? defaultDuration : 1,
+  )
   const [isReserving, setIsReserving] = useState(false)
 
   // Interactive Add-ons (Defaulted to false for future enhancement)

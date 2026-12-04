@@ -3,6 +3,7 @@ import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { paymentService } from '@/lib/payments/service'
 import { ensureUserOrganization } from '@/lib/organization'
+import { validateIndianGstin } from '@/lib/pricing'
 
 export async function POST(request: Request) {
   try {
@@ -26,6 +27,10 @@ export async function POST(request: Request) {
     const width = Number(body.width) || undefined
     const height = Number(body.height) || undefined
     const addons = typeof body.addons === 'object' && body.addons !== null ? (body.addons as any) : undefined
+    const gstinCheck = validateIndianGstin(body.gstin)
+    if (!gstinCheck.valid) {
+      return Response.json({ error: gstinCheck.error }, { status: 400 })
+    }
     const returnUrl = (typeof body.returnUrl === 'string' && body.returnUrl) || `${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/?screen=dashboard`
 
     const payload = await getPayloadClient()
@@ -50,6 +55,7 @@ export async function POST(request: Request) {
       width,
       height,
       addons,
+      gstin: gstinCheck.gstin,
       returnUrl,
       customer: {
         fullName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || undefined,

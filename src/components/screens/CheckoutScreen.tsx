@@ -11,39 +11,62 @@ import {
   Copy,
   ExternalLink,
   Loader2,
+  Printer,
   QrCode,
+  Receipt,
   ShieldCheck,
   Smartphone,
   Sparkles,
   X,
 } from 'lucide-react'
-import type { Screen, StoredCampaign } from '@/types/pixelworld'
+import type { Screen, StoredCampaign, AppUser } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { CreativeImage } from '@/components/common/CreativeImage'
-import { previewAuthorizationHeaders } from '@/lib/session'
-import { calculateDynamicPrice } from '@/lib/pricing'
+import { previewAuthorizationHeaders, savePreviewSession } from '@/lib/session'
+import { calculateDynamicPrice, validateIndianGstin } from '@/lib/pricing'
 
 export function CheckoutScreen({
   onNavigate,
   onBack,
   campaign,
+  user,
+  onAuthenticated,
+  onBeforeCheckout,
+  onPaymentConfirmed,
 }: {
   onNavigate: (s: Screen) => void
   onBack?: () => void
   campaign: StoredCampaign | null
+  user?: AppUser | null
+  onAuthenticated?: (user: AppUser) => void
+  onBeforeCheckout?: () => Promise<StoredCampaign | null>
+  onPaymentConfirmed?: () => void
 }) {
   const [method, setMethod] = useState<'upi' | 'card' | 'netbanking'>('upi')
   const [upiId, setUpiId] = useState('')
+  const [gstin, setGstin] = useState('')
+  const [gstinError, setGstinError] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [paymentSuccess, setPaymentSuccess] = useState(false)
   const [pendingVerification, setPendingVerification] = useState(false)
   const [submittedUtr, setSubmittedUtr] = useState('')
   const [showUpiModal, setShowUpiModal] = useState(false)
+  const [showTaxInvoice, setShowTaxInvoice] = useState(false)
   const [countdown, setCountdown] = useState(15 * 60) // 15-minute lock timer
   const [utrNumber, setUtrNumber] = useState('')
   const [isConfirming, setIsConfirming] = useState(false)
   const [copiedVpa, setCopiedVpa] = useState(false)
+
+  // Delayed Sign-Up / Sign-In state right inside Checkout for guests
+  const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup')
+  const [authFirstName, setAuthFirstName] = useState('')
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPhone, setAuthPhone] = useState('')
+  const [authCompany, setAuthCompany] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authLoading, setAuthLoading] = useState(false)
+  const [authError, setAuthError] = useState('')
 
   const copyVpa = () => {
     if (typeof navigator !== 'undefined') {
@@ -89,6 +112,7 @@ export function CheckoutScreen({
             setShowUpiModal(false)
             setPendingVerification(false)
             setPaymentSuccess(true)
+            onPaymentConfirmed?.()
           } else if (data.status === 'failed') {
             setPendingVerification(false)
             setError('Payment verification failed or was rejected. Please verify your UPI transaction and retry.')
@@ -119,12 +143,100 @@ export function CheckoutScreen({
     })
   }, [campaign])
 
+  const handleInlineAuth = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (authLoading) return
+    setAuthError('')
+
+    if (!authEmail.trim() || !authPassword) {
+      setAuthError('Email and password are required.')
+      return
+    }
+    if (authMode === 'signup' && (!authFirstName.trim() || !authPhone.trim())) {
+      setAuthError('Please enter your name and phone number to continue.')
+      return
+    }
+
+    setAuthLoading(true)
+    try {
+      const endpoint = authMode === 'signup' ? '/api/app-auth/signup' : '/api/app-auth/login'
+      const payloadBody =
+        authMode === 'signup'
+          ? {
+              firstName: authFirstName.trim(),
+              email: authEmail.trim(),
+              phone: authPhone.trim(),
+              company: authCompany.trim(),
+              password: authPassword,
+              accountType: 'advertiser',
+              agreed: true,
+            }
+          : {
+              email: authEmail.trim(),
+              password: authPassword,
+            }
+
+      const authRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payloadBody),
+      })
+      const authJson = await authRes.json().catch(() => ({}))
+      if (!authRes.ok) {
+        throw new Error(authJson.error || 'Authentication failed. Please check your details.')
+      }
+
+      savePreviewSession(authJson.token || authJson.previewToken)
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('pixelworld_signed_out')
+      }
+
+      const meRes = await fetch('/api/app-auth/me', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: previewAuthorizationHeaders(),
+      })
+      const meJson = await meRes.json().catch(() => ({}))
+      if (!meJson.user) {
+        throw new Error('Session verified failed. Please try signing in again.')
+      }
+
+      onAuthenticated?.(meJson.user)
+      if (onBeforeCheckout) {
+        await onBeforeCheckout()
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to authenticate.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
   const handlePay = async () => {
     if (loading) return
     setError('')
+    setGstinError('')
+
+    if (!user) {
+      setError('Please sign in or create your free advertiser account below to proceed to UPI payment.')
+      return
+    }
+
+    const gstinCheck = validateIndianGstin(gstin)
+    if (!gstinCheck.valid) {
+      setGstinError(gstinCheck.error || 'Invalid GSTIN format.')
+      return
+    }
+
     setLoading(true)
 
     try {
+      let resolvedCampaign = campaign
+      if ((!resolvedCampaign || resolvedCampaign.id === 'guest-draft') && onBeforeCheckout) {
+        resolvedCampaign = await onBeforeCheckout()
+      }
+
       const res = await fetch('/api/payments/checkout', {
         method: 'POST',
         headers: {
@@ -133,14 +245,15 @@ export function CheckoutScreen({
         },
         credentials: 'include',
         body: JSON.stringify({
-          campaignId: campaign?.id || 1,
-          slotId: campaign?.slotId || 1,
+          campaignId: resolvedCampaign?.id && resolvedCampaign.id !== 'guest-draft' ? resolvedCampaign.id : 1,
+          slotId: resolvedCampaign?.slotId || 1,
           durationDays: pricing.durationDays,
           sizeCategory: pricing.sizeCategory,
           city: pricing.city,
-          width: campaign?.width,
-          height: campaign?.height,
-          addons: campaign?.addons,
+          width: resolvedCampaign?.width,
+          height: resolvedCampaign?.height,
+          addons: resolvedCampaign?.addons,
+          ...(gstinCheck.gstin ? { gstin: gstinCheck.gstin } : {}),
         }),
       })
 
@@ -176,6 +289,12 @@ export function CheckoutScreen({
       return
     }
 
+    const gstinCheck = validateIndianGstin(gstin)
+    if (!gstinCheck.valid) {
+      setGstinError(gstinCheck.error || 'Invalid GSTIN format.')
+      return
+    }
+
     setIsConfirming(true)
     setError('')
     try {
@@ -193,11 +312,12 @@ export function CheckoutScreen({
           amount: paymentDetails.amount,
           subtotal: paymentDetails.subtotal,
           gstAmount: paymentDetails.gstAmount,
-          campaignId: campaign?.id,
+          campaignId: campaign?.id && campaign.id !== 'guest-draft' ? campaign.id : undefined,
           slotId: campaign?.slotId,
           campaignName: campaign?.name || campaign?.brandName,
           city: campaign?.city,
           days: campaign?.durationDays,
+          ...(gstinCheck.gstin ? { gstin: gstinCheck.gstin } : {}),
         }),
       })
 
@@ -210,9 +330,11 @@ export function CheckoutScreen({
       if (data.status === 'success') {
         setPendingVerification(false)
         setPaymentSuccess(true)
+        onPaymentConfirmed?.()
       } else {
         setSubmittedUtr(data.utr || trimmedUtr)
         setPendingVerification(true)
+        onPaymentConfirmed?.()
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit UTR. Please check your 12-digit reference number.')
@@ -310,11 +432,85 @@ export function CheckoutScreen({
             <PrimaryBtn className="flex-1 justify-center" onClick={() => onNavigate('canvas')}>
               View Live on Canvas <ArrowRight size={16} />
             </PrimaryBtn>
+            <GhostBtn className="flex-1 justify-center" onClick={() => setShowTaxInvoice(true)}>
+              <Receipt size={15} /> GST Tax Invoice
+            </GhostBtn>
             <GhostBtn className="flex-1 justify-center" onClick={() => onNavigate('dashboard')}>
-              Go to Dashboard
+              Dashboard
             </GhostBtn>
           </div>
         </div>
+
+        {showTaxInvoice && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+            <div className="bg-white border border-black/10 rounded-3xl max-w-lg w-full p-7 shadow-2xl space-y-5 relative">
+              <button
+                type="button"
+                onClick={() => setShowTaxInvoice(false)}
+                className="absolute top-4 right-4 p-1.5 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer print:hidden"
+              >
+                <X size={18} />
+              </button>
+              <div className="flex items-start justify-between border-b border-black/8 pb-4">
+                <div>
+                  <PwLogo size="sm" />
+                  <div className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground mt-2">
+                    Operated by Rafim Media · Chennai, TN, India
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-['Outfit'] font-bold text-[#00A882] uppercase">TAX INVOICE (PAID)</div>
+                  <div className="text-xs font-['JetBrains_Mono'] text-foreground mt-0.5">
+                    {paymentDetails?.orderId}
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-2 text-xs font-['Inter']">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Billed To:</span>
+                  <span className="font-semibold text-foreground">{user?.email || 'Advertiser'}</span>
+                </div>
+                {gstin && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Buyer GSTIN (ITC):</span>
+                    <span className="font-['JetBrains_Mono'] font-bold text-foreground">{gstin.toUpperCase()}</span>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Service (SAC 998361):</span>
+                  <span className="font-semibold text-foreground">{campaign?.name || 'Digital Ad Placement'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">City &amp; Duration:</span>
+                  <span className="font-semibold text-foreground">{pricing.city} · {pricing.durationDays} Days</span>
+                </div>
+                {utrNumber && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">12-Digit UPI UTR:</span>
+                    <span className="font-['JetBrains_Mono'] font-semibold text-foreground">{utrNumber}</span>
+                  </div>
+                )}
+                <div className="border-t border-black/8 pt-2 mt-2 flex justify-between">
+                  <span className="text-muted-foreground">Base Amount:</span>
+                  <span className="font-['JetBrains_Mono'] text-foreground">₹{(paymentDetails?.subtotal ?? pricing.subtotal).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">GST (18%):</span>
+                  <span className="font-['JetBrains_Mono'] text-foreground">₹{(paymentDetails?.gstAmount ?? pricing.gstAmount).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="border-t border-black/8 pt-2 flex justify-between text-sm font-['Outfit'] font-black text-[#6C5FE6]">
+                  <span>Total Paid:</span>
+                  <span>₹{(paymentDetails?.amount ?? pricing.totalAmount).toLocaleString('en-IN')}</span>
+                </div>
+              </div>
+              <div className="flex gap-3 pt-2 print:hidden">
+                <PrimaryBtn className="flex-1 justify-center" onClick={() => window.print()}>
+                  <Printer size={15} /> Print / Save PDF
+                </PrimaryBtn>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     )
   }
@@ -376,6 +572,121 @@ export function CheckoutScreen({
               ))}
             </div>
           </div>
+
+          {/* Delayed Sign Up / Sign In at Checkout for Guests */}
+          {!user && (
+            <div className="rounded-2xl border-2 border-[#6C5FE6]/35 bg-card p-6 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-4 border-b border-black/6">
+                <div>
+                  <div className="text-[11px] font-['JetBrains_Mono'] font-bold text-[#6C5FE6] uppercase tracking-wider">
+                    Final Step Before Payment
+                  </div>
+                  <h3 className="font-['Outfit'] font-bold text-lg text-foreground">
+                    {authMode === 'signup' ? 'Create Free Advertiser Account' : 'Sign In to Your Account'}
+                  </h3>
+                  <p className="text-xs text-muted-foreground font-['Inter'] mt-0.5">
+                    Your uploaded banner, city slot, and pricing stay locked here while you verify.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-xl bg-[#EDF0F8] p-1 self-start">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('signup')
+                      setAuthError('')
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-['Outfit'] font-bold transition-all cursor-pointer ${
+                      authMode === 'signup' ? 'bg-white text-[#6C5FE6] shadow-xs' : 'text-muted-foreground'
+                    }`}
+                  >
+                    New User
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('login')
+                      setAuthError('')
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-['Outfit'] font-bold transition-all cursor-pointer ${
+                      authMode === 'login' ? 'bg-white text-[#6C5FE6] shadow-xs' : 'text-muted-foreground'
+                    }`}
+                  >
+                    Sign In
+                  </button>
+                </div>
+              </div>
+
+              {authError && (
+                <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-600 font-['Inter'] flex items-center gap-2">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span>{authError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleInlineAuth} className="space-y-3">
+                {authMode === 'signup' && (
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <input
+                      value={authFirstName}
+                      onChange={(e) => setAuthFirstName(e.target.value)}
+                      placeholder="Your Name *"
+                      className="bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
+                    />
+                    <input
+                      value={authPhone}
+                      onChange={(e) => setAuthPhone(e.target.value)}
+                      placeholder="Phone (+91) *"
+                      type="tel"
+                      className="bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
+                    />
+                  </div>
+                )}
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <input
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    placeholder="Business Email *"
+                    type="email"
+                    className="bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
+                  />
+                  <input
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder={authMode === 'signup' ? 'Create Password *' : 'Password *'}
+                    type="password"
+                    className="bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
+                  />
+                </div>
+                {authMode === 'signup' && (
+                  <input
+                    value={authCompany}
+                    onChange={(e) => setAuthCompany(e.target.value)}
+                    placeholder="Business / Brand Name (Optional)"
+                    className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
+                  />
+                )}
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full py-3.5 px-6 rounded-xl bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white font-['Outfit'] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-all duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {authLoading ? (
+                    <>
+                      <Loader2 size={15} className="animate-spin" /> Saving Draft &amp; Signing In…
+                    </>
+                  ) : authMode === 'signup' ? (
+                    <>
+                      Create Account &amp; Unlock Payment <ArrowRight size={15} />
+                    </>
+                  ) : (
+                    <>
+                      Sign In &amp; Unlock Payment <ArrowRight size={15} />
+                    </>
+                  )}
+                </button>
+              </form>
+            </div>
+          )}
 
           {/* Payment method */}
           <div className="rounded-2xl border border-black/8 bg-card p-6">
@@ -508,12 +819,38 @@ export function CheckoutScreen({
               </span>
             </div>
 
+            {/* Optional GSTIN input for Input Tax Credit */}
+            <div className="rounded-xl border border-black/8 bg-[#F8FAFC] p-3.5 space-y-1.5">
+              <label className="block text-xs font-['Outfit'] font-bold text-foreground">
+                Business GSTIN (Optional — for 18% GST ITC)
+              </label>
+              <input
+                value={gstin}
+                onChange={(e) => {
+                  setGstin(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 15))
+                  setGstinError('')
+                }}
+                maxLength={15}
+                placeholder="e.g. 33AABCU9603R1ZM"
+                className="w-full bg-white border border-black/10 rounded-lg px-3 py-2 text-xs font-['JetBrains_Mono'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]"
+              />
+              {gstinError ? (
+                <p className="text-[11px] text-red-500 font-['Inter']">{gstinError}</p>
+              ) : (
+                <p className="text-[11px] text-muted-foreground font-['Inter']">
+                  Recorded on your downloadable GST invoice &amp; confirmation email.
+                </p>
+              )}
+            </div>
+
             <PrimaryBtn
               className="w-full justify-center"
               onClick={handlePay}
-              disabled={loading}
+              disabled={loading || !user}
             >
-              {loading ? (
+              {!user ? (
+                <>Complete Sign In Left to Pay</>
+              ) : loading ? (
                 <>
                   <Loader2 size={16} className="animate-spin" /> Initializing YouPI-PG…
                 </>
@@ -586,7 +923,7 @@ export function CheckoutScreen({
             {/* Dynamic UPI QR Code (Standard NPCI compliant format compatible with all UPI apps) */}
             {(() => {
               const formattedAm = Number(paymentDetails.amount).toFixed(2)
-              const cleanUpiString = `upi://pay?pa=rafimmedia-1@oksbi&pn=PixelWord&am=${formattedAm}&cu=INR&tn=AdBooking`
+              const cleanUpiString = `upi://pay?pa=rafimmedia-1@oksbi&pn=PixelWord&am=${formattedAm}&cu=INR&tr=${encodeURIComponent(paymentDetails.orderId)}&tn=${encodeURIComponent(`PixelWord-${paymentDetails.orderId}`)}`
               return (
                 <div className="my-3 sm:my-4 p-4 rounded-2xl bg-[#F8FAFC] border border-black/8 flex flex-col items-center justify-center text-center">
                   <div className="w-48 h-48 bg-white p-2.5 rounded-xl shadow-sm border border-black/5 flex items-center justify-center">

@@ -9,6 +9,7 @@ import {
   validateUpiUtr,
 } from '@/lib/payments/settlement'
 import { sanitizeString } from '@/lib/security'
+import { validateIndianGstin } from '@/lib/pricing'
 
 export async function POST(request: Request) {
   try {
@@ -37,6 +38,11 @@ export async function POST(request: Request) {
       return Response.json({ error: utrCheck.error }, { status: 400 })
     }
     const utr = utrCheck.utr
+
+    const gstinCheck = validateIndianGstin(body.gstin)
+    if (!gstinCheck.valid) {
+      return Response.json({ error: gstinCheck.error }, { status: 400 })
+    }
 
     const payload = await getPayloadClient()
 
@@ -141,6 +147,7 @@ export async function POST(request: Request) {
       city,
       days,
       customerEmail: user.email,
+      ...(gstinCheck.gstin ? { gstin: gstinCheck.gstin } : {}),
       merchantVpa: process.env.YOUPI_MERCHANT_VPA || 'rafimmedia-1@oksbi',
       submittedAt: new Date().toISOString(),
     }

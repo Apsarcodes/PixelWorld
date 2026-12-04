@@ -20,6 +20,7 @@ export interface InitiateBookingParams {
     analyticsPro?: boolean
   }
   returnUrl: string
+  gstin?: string
   customer?: {
     fullName?: string
     phoneNumber?: string
@@ -96,6 +97,7 @@ export class PaymentService {
         subtotal,
         gstAmount,
         lockExpiresAt,
+        ...(params.gstin ? { gstin: params.gstin } : {}),
       },
     })
 

@@ -153,16 +153,27 @@ export async function GET(request: Request) {
           'Ad Booking',
         createdAt: p.createdAt,
       })),
-      invoices: invoicesResult.docs.map((inv: any) => ({
-        id: inv.invoiceNumber,
-        campaign:
-          (typeof inv.campaign === 'object' && inv.campaign?.name) || `Invoice ${inv.invoiceNumber}`,
-        date: inv.issuedAt ? new Date(inv.issuedAt).toLocaleDateString('en-IN') : 'Recent',
-        subtotal: `₹${(Number(inv.amount) || 0).toLocaleString('en-IN')}`,
-        gst: `₹${(Number(inv.tax) || 0).toLocaleString('en-IN')}`,
-        amount: `₹${(Number(inv.totalAmount) || 0).toLocaleString('en-IN')}`,
-        status: inv.status,
-      })),
+      invoices: invoicesResult.docs.map((inv: any) => {
+        const linkedPaymentId =
+          typeof inv.payment === 'object' && inv.payment ? inv.payment.id : inv.payment
+        const matchedPayment = paymentsResult.docs.find(
+          (p: any) => String(p.id) === String(linkedPaymentId),
+        ) as any
+        return {
+          id: inv.invoiceNumber,
+          campaign:
+            (typeof inv.campaign === 'object' && inv.campaign?.name) || `Invoice ${inv.invoiceNumber}`,
+          date: inv.issuedAt ? new Date(inv.issuedAt).toLocaleDateString('en-IN') : 'Recent',
+          subtotal: `₹${(Number(inv.amount) || 0).toLocaleString('en-IN')}`,
+          gst: `₹${(Number(inv.tax) || 0).toLocaleString('en-IN')}`,
+          amount: `₹${(Number(inv.totalAmount) || 0).toLocaleString('en-IN')}`,
+          status: inv.status,
+          gstin: matchedPayment?.metadata?.gstin || '',
+          utr: matchedPayment?.transactionHash || matchedPayment?.metadata?.utr || '',
+          orderId: matchedPayment?.metadata?.orderId || '',
+          city: matchedPayment?.metadata?.city || '',
+        }
+      }),
       notifications: notificationsResult.docs.map((n: any) => ({
         id: n.id,
         title: n.title,

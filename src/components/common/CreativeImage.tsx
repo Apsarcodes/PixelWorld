@@ -12,12 +12,15 @@ export function CreativeImage({
   className?: string
 }) {
   if (!campaign.creative.url) return null
+  const isLocalPreview =
+    campaign.creative.url.startsWith('blob:') || campaign.creative.url.startsWith('data:')
   return (
     <Image
       src={campaign.creative.url}
       alt={campaign.creative.alt || `${campaign.brandName} creative`}
       fill
       sizes={sizes}
+      unoptimized={isLocalPreview}
       className={className}
     />
   )

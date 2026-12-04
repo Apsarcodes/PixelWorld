@@ -22,6 +22,7 @@ import {
   MapPin,
   Megaphone,
   MousePointer,
+  Printer,
   Receipt,
   RefreshCw,
   Search,
@@ -33,6 +34,7 @@ import {
   User,
   UserCircle,
   Wallet,
+  X,
 } from 'lucide-react'
 import type { Screen, StoredCampaign, AppUser } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
@@ -115,8 +117,25 @@ export function DashboardScreen({
       gst: string
       amount: string
       status: string
+      gstin?: string
+      utr?: string
+      orderId?: string
+      city?: string
     }>
   >([])
+  const [selectedInvoice, setSelectedInvoice] = useState<{
+    id: string
+    campaign: string
+    date: string
+    subtotal: string
+    gst: string
+    amount: string
+    status: string
+    gstin?: string
+    utr?: string
+    orderId?: string
+    city?: string
+  } | null>(null)
   const [isRefreshingAnalytics, setIsRefreshingAnalytics] = useState(false)
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('')
 
@@ -758,10 +777,10 @@ export function DashboardScreen({
                           </td>
                           <td className="px-6 py-4">
                             <button
-                              onClick={() => alert(`Official GST Tax Receipt for ${inv.id}\nSettled via NPCI UPI to rafimmedia-1@oksbi`)}
+                              onClick={() => setSelectedInvoice(inv)}
                               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/8 hover:bg-black/5 text-xs font-['Outfit'] font-semibold text-foreground transition-all cursor-pointer"
                             >
-                              <Download size={12} /> Receipt
+                              <Download size={12} /> Tax Invoice
                             </button>
                           </td>
                         </tr>
@@ -977,6 +996,102 @@ export function DashboardScreen({
           )}
         </div>
       </main>
+
+      {/* Printable GST Tax Invoice Modal */}
+      {selectedInvoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+          <div className="bg-white border border-black/10 rounded-3xl max-w-lg w-full p-7 shadow-2xl space-y-5 relative">
+            <button
+              type="button"
+              onClick={() => setSelectedInvoice(null)}
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer print:hidden"
+              aria-label="Close invoice"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="flex items-start justify-between border-b border-black/8 pb-4">
+              <div>
+                <PwLogo size="sm" />
+                <div className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground mt-2">
+                  Operated by Rafim Media · Chennai, Tamil Nadu, India
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-xs font-['Outfit'] font-bold text-[#00A882] uppercase">
+                  GST TAX INVOICE ({selectedInvoice.status})
+                </div>
+                <div className="text-xs font-['JetBrains_Mono'] font-bold text-foreground mt-0.5">
+                  {selectedInvoice.id}
+                </div>
+                <div className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground">
+                  {selectedInvoice.date}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 text-xs font-['Inter']">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Billed To:</span>
+                <span className="font-semibold text-foreground">
+                  {company || `${firstName} ${lastName}`.trim() || user?.email} ({user?.email})
+                </span>
+              </div>
+              {selectedInvoice.gstin && (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Buyer GSTIN (ITC):</span>
+                  <span className="font-['JetBrains_Mono'] font-bold text-foreground">
+                    {selectedInvoice.gstin}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Service (SAC 998361):</span>
+                <span className="font-semibold text-foreground">{selectedInvoice.campaign}</span>
+              </div>
+              {selectedInvoice.city && (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Canvas City:</span>
+                  <span className="font-semibold text-foreground capitalize">{selectedInvoice.city}</span>
+                </div>
+              )}
+              {selectedInvoice.orderId && (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Order ID:</span>
+                  <span className="font-['JetBrains_Mono'] text-foreground">{selectedInvoice.orderId}</span>
+                </div>
+              )}
+              {selectedInvoice.utr && (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">12-Digit UPI UTR:</span>
+                  <span className="font-['JetBrains_Mono'] font-semibold text-foreground">{selectedInvoice.utr}</span>
+                </div>
+              )}
+              <div className="border-t border-black/8 pt-2.5 mt-2 flex justify-between">
+                <span className="text-muted-foreground">Base Amount:</span>
+                <span className="font-['JetBrains_Mono'] text-foreground">{selectedInvoice.subtotal}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">GST (18%):</span>
+                <span className="font-['JetBrains_Mono'] text-foreground">{selectedInvoice.gst}</span>
+              </div>
+              <div className="border-t border-black/8 pt-2.5 flex justify-between text-sm font-['Outfit'] font-black text-[#6C5FE6]">
+                <span>Total Paid:</span>
+                <span>{selectedInvoice.amount}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 print:hidden">
+              <span className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground">
+                Settled via UPI (rafimmedia-1@oksbi)
+              </span>
+              <PrimaryBtn small onClick={() => window.print()}>
+                <Printer size={14} /> Print / Save PDF
+              </PrimaryBtn>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

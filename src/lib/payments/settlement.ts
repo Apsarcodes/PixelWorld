@@ -196,6 +196,7 @@ export async function finalizeVerifiedPaymentSettlement({
       gstAmount,
       totalAmount,
       utr: utr || undefined,
+      gstin: meta.gstin ? String(meta.gstin) : undefined,
     }).catch((err) => console.error('[Order Confirmation Email Error]', err))
   }
 

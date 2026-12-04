@@ -168,21 +168,36 @@ export const PIXELWORD_FAQS: FaqItem[] = [
   {
     question: 'What is PixelWord and how does the digital ad canvas work?',
     answer:
-      'PixelWord is a location-based digital advertising marketplace across 8 major Indian metros. Businesses pick an available block on a city canvas, upload their creative, attach a clickable Call-to-Action (Website, WhatsApp, Call, or Directions), and go live immediately after UPI checkout.',
+      'PixelWord is a location-based digital advertising marketplace across 8 major Indian metros. Visitors can browse city canvases, pick an available block (100×100, 200×200, or 400×200 px), preview their creative with a clickable CTA (Website, WhatsApp, Call, or Directions), and sign in only at the final UPI checkout step.',
+  },
+  {
+    question: 'Who sees my ad on PixelWord?',
+    answer:
+      'Every city canvas is indexed on dedicated metro discovery pages (/cities/mumbai, /cities/bangalore, etc.), explored by local shoppers browsing categories like Restaurants, Real Estate, Tech, and Retail, and shared through advertiser links and regional promotions. Visitors can tap your block to call, message on WhatsApp, open Maps directions, or visit your website directly.',
   },
   {
     question: 'How much does it cost to advertise on PixelWord?',
     answer:
-      'Pricing is transparent across every city canvas: Small (100×100 px) is ₹50/day, Medium (200×200 px) is ₹150/day, and Large (400×200 px) is ₹300/day, plus 18% GST. Multi-week campaigns automatically receive 5% to 25% duration discounts.',
+      'Pricing is transparent across every city canvas: Small (100×100 px) is ₹50/day (7-Day Starter Pack ₹350 + GST), Medium (200×200 px) is ₹150/day (7-Day Starter Pack ₹1,050 + GST), and Large (400×200 px) is ₹300/day (7-Day Starter Pack ₹2,100 + GST), plus 18% GST. Longer bookings save 5% (14+ days) up to 25% (90+ days).',
+  },
+  {
+    question: 'Can businesses enter a GSTIN to claim 18% GST Input Tax Credit (ITC)?',
+    answer:
+      'Yes. At checkout, registered businesses can enter their 15-character GSTIN before paying. Your 18% GST tax invoice (with base subtotal, 18% GST breakdown, UTR reference, and business GSTIN when supplied) is emailed upon settlement and remains downloadable as a receipt from your Advertiser Dashboard.',
+  },
+  {
+    question: 'Can I edit my banner or CTA link after going live, and are ads moderated?',
+    answer:
+      'All creatives pass automated image validation and moderation checks against restricted categories (illegal products, gambling, adult content, misleading financial claims, or copyright infringement). You can review and update your campaign details from your Dashboard or request a live creative/CTA swap via support@pixelword.in without losing active days.',
+  },
+  {
+    question: 'What happens if my UPI payment succeeds but the ad does not activate?',
+    answer:
+      'Once you transfer via GPay, PhonePe, Paytm, or BHIM and submit your 12-digit UTR, your slot is held in verification. If activation does not complete automatically within 4 business hours, email your Order ID and UTR to support@pixelword.in—our team will immediately activate your full paid duration or process a 100% UPI refund within 5–7 business days.',
   },
   {
     question: 'Which Indian cities are available on PixelWord?',
     answer:
       'PixelWord currently offers live interactive canvases in Mumbai, Delhi NCR, Bangalore, Chennai, Hyderabad, Pune, Kolkata, and Ahmedabad.',
-  },
-  {
-    question: 'How do payments and campaign activation work?',
-    answer:
-      'You can pay directly via any UPI app (GPay, PhonePe, Paytm, BHIM) using the dynamically generated QR code or UPI ID. Once confirmed, your GST tax invoice is issued and your ad goes live on the selected canvas slot.',
   },
 ]

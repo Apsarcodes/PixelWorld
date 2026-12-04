@@ -6,6 +6,8 @@ import { SelectSpacePanel, type SelectedSpaceConfig } from '@/components/screens
 import { CreateAdScreen } from '@/components/screens/CreateAdScreen'
 import { CELL, CANVAS_W, CANVAS_H, FILTER_CATEGORIES, normalizeCategory } from '@/constants/canvas'
 import { isOwnerEmail } from '@/constants/auth'
+import { CITY_SEO_DATA } from '@/lib/seo'
+import { SIZE_CONFIGS, type SizeCategory } from '@/lib/pricing'
 
 const INDIAN_CITIES = [
   { slug: 'mumbai', name: 'Mumbai', icon: '🌊', state: 'Maharashtra', tier: 'Tier 1' },
@@ -25,6 +27,11 @@ export function CanvasScreen({
   campaigns: _campaigns,
   onCampaignSaved,
   user,
+  defaultSize,
+  defaultDuration,
+  onClearPreset,
+  onAuthenticated,
+  onRefreshCampaigns,
 }: {
   onNavigate: (s: Screen) => void
   selectedCity?: string
@@ -32,9 +39,18 @@ export function CanvasScreen({
   campaigns: StoredCampaign[]
   onCampaignSaved: (campaign: StoredCampaign) => void
   user?: AppUser | null
+  defaultSize?: SizeCategory
+  defaultDuration?: number
+  onClearPreset?: () => void
+  onAuthenticated?: (user: AppUser) => void
+  onRefreshCampaigns?: () => void
 }) {
-  const [zoom, setZoom] = useState(0.7)
-  const [pan, setPan] = useState({ x: -120, y: -80 })
+  const [zoom, setZoom] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 0.55 : 0.72,
+  )
+  const [pan, setPan] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth < 640 ? { x: -24, y: -24 } : { x: -80, y: -50 },
+  )
   const [isDragging, setIsDragging] = useState(false)
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 })
   const [panStart, setPanStart] = useState({ x: 0, y: 0 })
@@ -52,10 +68,15 @@ export function CanvasScreen({
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   const trackedImpressionKeyRef = useRef<string>('')
+  const touchMovedRef = useRef<boolean>(false)
+  const touchStartPointRef = useRef<{ x: number; y: number } | null>(null)
 
   const activeCity = selectedCity || 'mumbai'
+  const cityMeta = CITY_SEO_DATA.find(
+    (c) => c.slug === activeCity.toLowerCase() || c.name.toLowerCase() === activeCity.toLowerCase(),
+  )
   const formattedCity =
-    activeCity.charAt(0).toUpperCase() + activeCity.slice(1)
+    cityMeta?.name || activeCity.charAt(0).toUpperCase() + activeCity.slice(1)
 
   const trackAdClick = useCallback(
     (tile: CanvasTile, actionLabel: string) => {
@@ -165,12 +186,16 @@ export function CanvasScreen({
   const handleTouchStart = useCallback(
     (e: React.TouchEvent) => {
       if (e.touches.length === 1) {
+        const pt = { x: e.touches[0].clientX, y: e.touches[0].clientY }
         setIsDragging(true)
-        setDragStart({ x: e.touches[0].clientX, y: e.touches[0].clientY })
+        setDragStart(pt)
         setPanStart({ ...pan })
+        touchStartPointRef.current = pt
+        touchMovedRef.current = false
         touchDistanceRef.current = null
       } else if (e.touches.length === 2) {
         setIsDragging(false)
+        touchMovedRef.current = true
         const dx = e.touches[0].clientX - e.touches[1].clientX
         const dy = e.touches[0].clientY - e.touches[1].clientY
         touchDistanceRef.current = Math.hypot(dx, dy)
@@ -182,11 +207,21 @@ export function CanvasScreen({
   const handleTouchMove = useCallback(
     (e: React.TouchEvent) => {
       if (e.touches.length === 1 && isDragging) {
+        const dx = e.touches[0].clientX - dragStart.x
+        const dy = e.touches[0].clientY - dragStart.y
+        if (touchStartPointRef.current) {
+          const moved = Math.hypot(
+            e.touches[0].clientX - touchStartPointRef.current.x,
+            e.touches[0].clientY - touchStartPointRef.current.y,
+          )
+          if (moved > 10) touchMovedRef.current = true
+        }
         setPan({
-          x: panStart.x + (e.touches[0].clientX - dragStart.x),
-          y: panStart.y + (e.touches[0].clientY - dragStart.y),
+          x: panStart.x + dx,
+          y: panStart.y + dy,
         })
       } else if (e.touches.length === 2 && touchDistanceRef.current !== null) {
+        touchMovedRef.current = true
         const dx = e.touches[0].clientX - e.touches[1].clientX
         const dy = e.touches[0].clientY - e.touches[1].clientY
         const distance = Math.hypot(dx, dy)
@@ -201,6 +236,9 @@ export function CanvasScreen({
   const handleTouchEnd = useCallback(() => {
     setIsDragging(false)
     touchDistanceRef.current = null
+    setTimeout(() => {
+      touchMovedRef.current = false
+    }, 80)
   }, [])
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
@@ -210,8 +248,9 @@ export function CanvasScreen({
   }, [])
 
   const resetView = () => {
-    setZoom(0.7)
-    setPan({ x: -120, y: -80 })
+    const mobile = typeof window !== 'undefined' && window.innerWidth < 640
+    setZoom(mobile ? 0.55 : 0.72)
+    setPan(mobile ? { x: -24, y: -24 } : { x: -80, y: -50 })
   }
 
   const miniScale = 160 / CANVAS_W
@@ -238,6 +277,9 @@ export function CanvasScreen({
           onNavigate(s)
         }}
         onCampaignSaved={onCampaignSaved}
+        user={user}
+        onAuthenticated={onAuthenticated}
+        onRefreshCampaigns={onRefreshCampaigns}
         initialDimensions={
           reservedSpaceConfig
             ? {
@@ -253,7 +295,13 @@ export function CanvasScreen({
                 totalAmount: reservedSpaceConfig.price,
                 addons: reservedSpaceConfig.addons,
               }
-            : undefined
+            : {
+                width: defaultSize === 'small' ? 100 : defaultSize === 'large' ? 400 : 200,
+                height: defaultSize === 'small' ? 100 : 200,
+                duration: defaultDuration || 1,
+                city: formattedCity,
+                sizeCategory: defaultSize || 'medium',
+              }
         }
       />
     )
@@ -367,13 +415,7 @@ export function CanvasScreen({
               <PrimaryBtn
                 small
                 className="px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm"
-                onClick={() => {
-                  if (!user) {
-                    onNavigate('login')
-                  } else {
-                    setShowCreate(true)
-                  }
-                }}
+                onClick={() => setShowCreate(true)}
               >
                 + Post Ad
               </PrimaryBtn>
@@ -454,6 +496,34 @@ export function CanvasScreen({
             </div>
           </div>
         )}
+        {/* Pre-selected pricing plan banner */}
+        {defaultSize && (
+          <div className="flex items-center justify-between gap-3 px-4 py-2 bg-[#6C5FE6]/8 border-t border-[#6C5FE6]/15 text-xs">
+            <div className="font-['Outfit'] font-semibold text-[#6C5FE6] flex items-center gap-2">
+              <span>
+                Pre-selected: <strong>{SIZE_CONFIGS[defaultSize].label} ({SIZE_CONFIGS[defaultSize].dims})</strong>
+                {defaultDuration === 7 ? ' · 7-Day Starter Pack' : defaultDuration ? ` · ${defaultDuration} Days` : ''} — Tap any Available block or{' '}
+                <button
+                  type="button"
+                  onClick={() => setShowCreate(true)}
+                  className="underline font-bold cursor-pointer"
+                >
+                  continue directly
+                </button>
+              </span>
+            </div>
+            {onClearPreset && (
+              <button
+                type="button"
+                onClick={onClearPreset}
+                className="text-muted-foreground hover:text-foreground cursor-pointer p-0.5"
+                aria-label="Clear preset"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Canvas area */}
@@ -481,6 +551,22 @@ export function CanvasScreen({
             willChange: 'transform',
           }}
         >
+          {/* Hyper-local neighborhood zone headers so open city grids feel structured */}
+          {(cityMeta?.highlights || [`${formattedCity} Central`, `${formattedCity} Tech Hub`, `${formattedCity} Commercial District`]).map(
+            (zone, idx) => (
+              <div
+                key={zone}
+                className="absolute pointer-events-none select-none px-3 py-1 rounded-full bg-white/75 border border-black/6 text-[11px] font-['JetBrains_Mono'] font-semibold text-muted-foreground/80 shadow-xs"
+                style={{
+                  left: 80 + (idx % 2) * 580,
+                  top: 38 + Math.floor(idx / 2) * 780,
+                }}
+              >
+                📍 {zone}
+              </div>
+            ),
+          )}
+
           {tiles.map((tile) => {
             const tileNorm = normalizeCategory(tile.category)
             const trimmedQuery = searchQuery.trim().toLowerCase()
@@ -493,10 +579,18 @@ export function CanvasScreen({
                 .some((val) => String(val).toLowerCase().includes(trimmedQuery))
             const matchesFilter = tile.type === 'available' ? trimmedQuery.length === 0 : matchesCategory && matchesSearch
             const dimmed = isFiltered && !matchesFilter
+            const matchesPresetSize =
+              tile.type === 'available' && Boolean(defaultSize) && tile.size === defaultSize
             return (
               <div
                 key={tile.id}
-                className={`absolute tile-hover rounded-lg overflow-hidden ${tile.type === 'available' ? 'border-2 border-dashed border-black/12 bg-[#F0F2F9]' : 'shadow-lg'}`}
+                className={`absolute tile-hover rounded-lg overflow-hidden ${
+                  tile.type === 'available'
+                    ? matchesPresetSize
+                      ? 'border-2 border-[#6C5FE6]/55 bg-[#6C5FE6]/6'
+                      : 'border-2 border-dashed border-black/14 bg-[#F0F2F9]'
+                    : 'shadow-lg'
+                }`}
                 style={{
                   left: tile.x,
                   top: tile.y,
@@ -512,6 +606,7 @@ export function CanvasScreen({
                 onMouseLeave={() => setHoveredTile(null)}
                 onClick={(e) => {
                   e.stopPropagation()
+                  if (touchMovedRef.current) return
                   if (tile.type === 'ad') {
                     setSelectedAd(tile)
                     setSelectedSpace(null)
@@ -578,10 +673,15 @@ export function CanvasScreen({
                       </>
                     ) : (
                       <>
-                        <Plus size={14} className="text-black/25" />
-                        <div className="font-['JetBrains_Mono'] text-black/25 text-xs">
-                          Available
+                        <Plus size={14} className={matchesPresetSize ? 'text-[#6C5FE6]' : 'text-black/30'} />
+                        <div className={`font-['JetBrains_Mono'] text-[11px] font-semibold ${matchesPresetSize ? 'text-[#6C5FE6]' : 'text-black/35'}`}>
+                          {tile.w}×{tile.h}
                         </div>
+                        {tile.h >= 160 && (
+                          <div className="font-['JetBrains_Mono'] text-[10px] text-black/30">
+                            ₹{tile.price}/day
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -590,6 +690,16 @@ export function CanvasScreen({
             )
           })}
         </div>
+
+        {/* Canvas empty-city welcome pill */}
+        {!isLoadingSlots && adTilesByCategory.All === 0 && (
+          <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-30 max-w-[260px] sm:max-w-sm px-3.5 py-2 rounded-xl bg-white/95 backdrop-blur-md border border-[#6C5FE6]/20 shadow-md flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#00A882] shrink-0" />
+            <span className="text-xs font-['Outfit'] text-foreground">
+              Open grid in <strong>{formattedCity}</strong> — tap any block to claim your space first.
+            </span>
+          </div>
+        )}
 
         {/* Canvas controls */}
         <div className="absolute right-4 top-4 flex flex-col gap-2 z-30">
@@ -601,13 +711,25 @@ export function CanvasScreen({
               tip: 'Zoom Out',
             },
             { icon: RotateCcw, action: resetView, tip: 'Reset View' },
-            { icon: Maximize2, action: () => {}, tip: 'Fullscreen' },
+            {
+              icon: Maximize2,
+              action: () => {
+                if (typeof document !== 'undefined') {
+                  if (!document.fullscreenElement) {
+                    containerRef.current?.requestFullscreen?.().catch(() => {})
+                  } else {
+                    document.exitFullscreen?.().catch(() => {})
+                  }
+                }
+              },
+              tip: 'Fullscreen',
+            },
           ].map(({ icon: Icon, action, tip }) => (
             <button
               key={tip}
               title={tip}
               onClick={action}
-              className="w-9 h-9 rounded-xl bg-card border border-black/8 flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-black/12 transition-all shadow-lg"
+              className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-card border border-black/8 flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-black/12 transition-all shadow-lg"
             >
               <Icon size={15} />
             </button>
@@ -620,8 +742,8 @@ export function CanvasScreen({
           </div>
         </div>
 
-        {/* Mini-map */}
-        <div className="absolute bottom-4 right-4 z-30 rounded-xl border border-black/8 bg-[#F5F7FC]/90 backdrop-blur-sm p-2 shadow-xl">
+        {/* Mini-map (desktop/tablet) */}
+        <div className="hidden sm:block absolute bottom-4 right-4 z-30 rounded-xl border border-black/8 bg-[#F5F7FC]/90 backdrop-blur-sm p-2 shadow-xl">
           <div className="text-xs font-['JetBrains_Mono'] text-muted-foreground mb-1.5 px-1">
             Mini Map
           </div>
@@ -694,7 +816,7 @@ export function CanvasScreen({
 
       {/* Ad detail panel */}
       {selectedAd && (
-        <div className="fixed right-0 top-0 bottom-0 w-96 bg-white border-l border-black/8 z-50 overflow-y-auto shadow-2xl">
+        <div className="fixed right-0 top-0 bottom-0 w-full sm:w-96 bg-white border-l border-black/8 z-50 overflow-y-auto shadow-2xl">
           <div className="p-6">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-3">
@@ -870,6 +992,8 @@ export function CanvasScreen({
         <div className="fixed right-0 top-0 bottom-0 w-full sm:max-w-md bg-card border-l border-black/8 z-50 overflow-y-auto shadow-2xl">
           <SelectSpacePanel
             space={selectedSpace}
+            defaultSize={defaultSize}
+            defaultDuration={defaultDuration}
             onClose={() => setSelectedSpace(null)}
             onContinue={(cfg) => {
               setReservedSpaceConfig(cfg)

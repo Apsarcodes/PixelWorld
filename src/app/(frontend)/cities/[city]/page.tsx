@@ -211,13 +211,16 @@ export default async function CityLandingPage({
                     <div className="font-['JetBrains_Mono'] text-xs text-muted-foreground mb-4">
                       {cfg.dims} · {desc}
                     </div>
-                    <div className="font-['Outfit'] font-black text-3xl text-[#6C5FE6] mb-4">
+                    <div className="font-['Outfit'] font-black text-3xl text-[#6C5FE6] mb-1">
                       ₹{cfg.baseDaily}
                       <span className="text-sm font-normal text-muted-foreground">/day + GST</span>
                     </div>
+                    <div className="text-[11px] font-['JetBrains_Mono'] text-[#00A882] font-semibold mb-4">
+                      7-Day Starter Pack: ₹{(cfg.baseDaily * 7).toLocaleString('en-IN')} + GST
+                    </div>
                   </div>
                   <Link
-                    href={`/canvas?city=${city.slug}`}
+                    href={`/canvas?city=${city.slug}&size=${key}&duration=7`}
                     className="inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-[#6C5FE6]/10 hover:bg-[#6C5FE6] text-[#6C5FE6] hover:text-white font-['Outfit'] font-semibold text-sm transition-all"
                   >
                     Book {cfg.label} Space <ArrowRight size={14} />
@@ -273,6 +276,20 @@ export default async function CityLandingPage({
             ))}
           </div>
         </section>
+        {/* Support & Legal Footer */}
+        <footer className="pt-8 border-t border-black/8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground font-['Inter']">
+          <div>
+            PixelWord (Rafim Media) · Support:{' '}
+            <a href="mailto:support@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
+              support@pixelword.in
+            </a>
+          </div>
+          <div className="flex flex-wrap gap-4">
+            <Link href="/privacy" className="hover:text-foreground">Privacy Policy</Link>
+            <Link href="/terms" className="hover:text-foreground">Terms &amp; Conditions</Link>
+            <Link href="/refund-policy" className="hover:text-foreground">Refund Policy</Link>
+          </div>
+        </footer>
       </main>
     </div>
   )

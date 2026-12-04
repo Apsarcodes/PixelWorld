@@ -1,7 +1,8 @@
 'use client'
 
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import type { AppUser, StoredCampaign, Screen } from '@/types/pixelworld'
+import type { SizeCategory } from '@/lib/pricing'
 import { previewAuthorizationHeaders, clearPreviewSession } from '@/lib/session'
 import { LandingScreen } from '@/components/screens/LandingScreen'
 import { CountryScreen } from '@/components/screens/CountryScreen'
@@ -88,6 +89,20 @@ export default function PixelWorldApp({
       return localStorage.getItem('pixelworld_selected_city') || 'mumbai'
     }
     return 'mumbai'
+  })
+  const [presetSize, setPresetSize] = useState<SizeCategory | undefined>(() => {
+    if (typeof window !== 'undefined') {
+      const s = new URLSearchParams(window.location.search).get('size')
+      if (s === 'small' || s === 'medium' || s === 'large') return s
+    }
+    return undefined
+  })
+  const [presetDuration, setPresetDuration] = useState<number | undefined>(() => {
+    if (typeof window !== 'undefined') {
+      const d = Number(new URLSearchParams(window.location.search).get('duration'))
+      if (Number.isFinite(d) && d >= 1 && d <= 365) return d
+    }
+    return undefined
   })
   const [campaigns, setCampaigns] = useState<StoredCampaign[]>([])
   const [activeCampaign, setActiveCampaignState] = useState<StoredCampaign | null>(() => {
@@ -224,21 +239,45 @@ export default function PixelWorldApp({
       })
   }, [initialUser])
 
+  const refreshCampaigns = useCallback(async (userOverride?: AppUser | null) => {
+    const active = userOverride !== undefined ? userOverride : currentUserRef.current
+    if (!active) {
+      setCampaigns([])
+      return
+    }
+    try {
+      const response = await fetch('/api/campaigns', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: previewAuthorizationHeaders(),
+      })
+      const result = response.ok ? await response.json() : { campaigns: [] }
+      setCampaigns(result.campaigns ?? [])
+    } catch {
+      setCampaigns([])
+    }
+  }, [])
+
   useEffect(() => {
     if (!currentUser) {
       setCampaigns([])
       setActiveCampaign(null)
       return
     }
-    fetch('/api/campaigns', {
-      credentials: 'include',
-      cache: 'no-store',
-      headers: previewAuthorizationHeaders(),
-    })
-      .then((response) => (response.ok ? response.json() : { campaigns: [] }))
-      .then((result) => setCampaigns(result.campaigns ?? []))
-      .catch(() => setCampaigns([]))
-  }, [currentUser])
+    void refreshCampaigns(currentUser)
+  }, [currentUser, refreshCampaigns])
+
+  const handleAuthenticatedInPlace = useCallback(
+    (user: AppUser) => {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('pixelworld_signed_out')
+      }
+      currentUserRef.current = user
+      setCurrentUser(user)
+      void refreshCampaigns(user)
+    },
+    [refreshCampaigns],
+  )
 
   const nav = (nextScreen: Screen, overrideUser?: AppUser | null) => {
     const activeUser = overrideUser !== undefined ? overrideUser : currentUserRef.current
@@ -249,6 +288,8 @@ export default function PixelWorldApp({
         nextScreen !== 'landing' &&
         nextScreen !== 'country' &&
         nextScreen !== 'canvas' &&
+        nextScreen !== 'create-ad' &&
+        nextScreen !== 'checkout' &&
         nextScreen !== 'login' &&
         nextScreen !== 'signup'
       ) {
@@ -288,6 +329,10 @@ export default function PixelWorldApp({
       } catch {
         // Fallback
       }
+    }
+
+    if (resolvedScreen === 'dashboard' || resolvedScreen === 'expiring') {
+      void refreshCampaigns(activeUser)
     }
 
     setScreen(resolvedScreen)
@@ -346,6 +391,14 @@ export default function PixelWorldApp({
           campaigns={campaigns}
           onCampaignSaved={handleCampaignSaved}
           user={currentUser}
+          defaultSize={presetSize}
+          defaultDuration={presetDuration}
+          onClearPreset={() => {
+            setPresetSize(undefined)
+            setPresetDuration(undefined)
+          }}
+          onAuthenticated={handleAuthenticatedInPlace}
+          onRefreshCampaigns={() => void refreshCampaigns()}
         />
       )}
       {screen === 'create-ad' && (
@@ -354,6 +407,9 @@ export default function PixelWorldApp({
           onNavigate={nav}
           onCampaignSaved={handleCampaignSaved}
           initialCampaign={activeCampaign}
+          user={currentUser}
+          onAuthenticated={handleAuthenticatedInPlace}
+          onRefreshCampaigns={() => void refreshCampaigns()}
         />
       )}
       {screen === 'checkout' && (
@@ -361,6 +417,9 @@ export default function PixelWorldApp({
           onNavigate={nav}
           onBack={goBack}
           campaign={activeCampaign}
+          user={currentUser}
+          onAuthenticated={handleAuthenticatedInPlace}
+          onPaymentConfirmed={() => void refreshCampaigns()}
         />
       )}
       {screen === 'dashboard' && (

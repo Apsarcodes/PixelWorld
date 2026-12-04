@@ -111,6 +111,7 @@ export async function sendOrderConfirmationEmail(params: {
   gstAmount: number
   totalAmount: number
   utr?: string
+  gstin?: string
 }) {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://pixelword.in'
   const canvasUrl = `${siteUrl}/?screen=canvas`
@@ -174,6 +175,11 @@ export async function sendOrderConfirmationEmail(params: {
         <div class="row">
           <span class="label">UPI UTR / Ref</span>
           <span class="val" style="font-family: monospace;">${params.utr}</span>
+        </div>` : ''}
+        ${params.gstin ? `
+        <div class="row">
+          <span class="label">Buyer GSTIN</span>
+          <span class="val" style="font-family: monospace;">${params.gstin}</span>
         </div>` : ''}
         <div class="row">
           <span class="label">Base Amount</span>

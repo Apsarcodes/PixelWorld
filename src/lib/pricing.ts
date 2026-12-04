@@ -133,3 +133,24 @@ export function calculateDynamicPrice(options: PricingOptions = {}): PricingBrea
     totalAmount,
   }
 }
+
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/
+
+export function validateIndianGstin(rawGstin?: unknown): {
+  valid: boolean
+  gstin?: string
+  error?: string
+} {
+  const gstin = String(rawGstin ?? '')
+    .trim()
+    .toUpperCase()
+  if (!gstin) return { valid: true, gstin: undefined }
+  if (!GSTIN_REGEX.test(gstin)) {
+    return {
+      valid: false,
+      gstin,
+      error: 'Enter a valid 15-character Indian GSTIN (e.g. 33AABCU9603R1ZM), or leave blank.',
+    }
+  }
+  return { valid: true, gstin }
+}

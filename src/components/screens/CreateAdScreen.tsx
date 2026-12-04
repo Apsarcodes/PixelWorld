@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react'
 import { AlertTriangle, ArrowLeft, ArrowRight, Calendar, Check, ChevronDown, ChevronLeft, Clock, ExternalLink, MapPin, Minus, Plus, Sparkles, Upload, X } from 'lucide-react'
-import type { Screen, CanvasTile, StoredCampaign } from '@/types/pixelworld'
+import type { Screen, CanvasTile, StoredCampaign, AppUser } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { AdPreviewScreen } from '@/components/screens/AdPreviewScreen'
 import { CheckoutScreen } from '@/components/screens/CheckoutScreen'
@@ -13,6 +13,9 @@ export function CreateAdScreen({
   onCampaignSaved,
   initialCampaign,
   initialDimensions,
+  user,
+  onAuthenticated,
+  onRefreshCampaigns,
 }: {
   onBack: () => void
   onNavigate: (s: Screen) => void
@@ -31,6 +34,9 @@ export function CreateAdScreen({
     totalAmount?: number
     addons?: Record<string, boolean>
   }
+  user?: AppUser | null
+  onAuthenticated?: (user: AppUser) => void
+  onRefreshCampaigns?: () => void
 }) {
   const [step, setStep] = useState(initialCampaign ? 2 : 1)
   const [ctaType, setCtaType] = useState(initialCampaign?.callToAction ?? 'Visit Website')
@@ -60,10 +66,23 @@ export function CreateAdScreen({
   )
   const [durationPreset, setDurationPreset] = useState<string>(String(initialDimensions?.duration ?? '1'))
   const [uploadedFile, setUploadedFile] = useState<File | null>(null)
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null)
   const [savedCampaign, setSavedCampaign] = useState<StoredCampaign | null>(initialCampaign ?? null)
   const [saveError, setSaveError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!uploadedFile) {
+      setLocalPreviewUrl(null)
+      return
+    }
+    const objectUrl = URL.createObjectURL(uploadedFile)
+    setLocalPreviewUrl(objectUrl)
+    return () => {
+      URL.revokeObjectURL(objectUrl)
+    }
+  }, [uploadedFile])
 
   // Ensure dimension and size categories stay 100% in sync with the selected space from ad canvas
   useEffect(() => {
@@ -132,8 +151,61 @@ export function CreateAdScreen({
 
   const steps = ['Space & Details', 'Preview', 'Payment']
 
-  const saveDraft = async () => {
+  const uploadCampaignToServer = async (): Promise<StoredCampaign> => {
     if (!uploadedFile) {
+      if (savedCampaign && savedCampaign.id !== 'guest-draft') {
+        return savedCampaign
+      }
+      throw new Error('Choose an image creative before continuing.')
+    }
+
+    const finalAdName =
+      adName.trim() ||
+      `${brandName.trim() || 'Ad Campaign'} - ${new Date().toLocaleDateString()}`
+    const finalBrandName = brandName.trim() || 'PixelWord Advertiser'
+    const finalHeadline = headline.trim() || 'Exclusive Promotion'
+    const finalDesc = desc.trim()
+
+    const form = new FormData()
+    form.set('creative', uploadedFile)
+    form.set('name', finalAdName)
+    form.set('brandName', finalBrandName)
+    form.set('headline', finalHeadline)
+    form.set('description', finalDesc)
+    form.set('callToAction', ctaType)
+    form.set('width', String(adWidth))
+    form.set('height', String(adHeight))
+    form.set('startsAt', dateFrom)
+    form.set('endsAt', dateTo)
+
+    const response = await fetch('/api/campaigns', {
+      method: 'POST',
+      body: form,
+      credentials: 'include',
+      headers: previewAuthorizationHeaders(),
+    })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'Unable to save campaign.')
+
+    const campaign: StoredCampaign = {
+      ...result.campaign,
+      city: initialDimensions?.city || initialCampaign?.city || 'Mumbai',
+      slotId: initialDimensions?.slotId || initialCampaign?.slotId || 1,
+      slotIdentifier: initialDimensions?.slotIdentifier || initialCampaign?.slotIdentifier,
+      sizeCategory,
+      durationDays: days || Number(durationPreset) || 1,
+      subtotal: dynamicPrice.subtotal,
+      gstAmount: dynamicPrice.gstAmount,
+      totalAmount: dynamicPrice.totalAmount,
+      addons: (initialDimensions?.addons as any) || initialCampaign?.addons,
+    }
+    setSavedCampaign(campaign)
+    onCampaignSaved(campaign)
+    return campaign
+  }
+
+  const saveDraft = async () => {
+    if (!uploadedFile && !savedCampaign?.creative?.url) {
       setSaveError('Choose an image creative before previewing your campaign.')
       return
     }
@@ -147,41 +219,46 @@ export function CreateAdScreen({
 
     setIsSaving(true)
     setSaveError('')
-    const form = new FormData()
-    form.set('creative', uploadedFile)
-    form.set('name', finalAdName)
-    form.set('brandName', finalBrandName)
-    form.set('headline', finalHeadline)
-    form.set('description', finalDesc)
-    form.set('callToAction', ctaType)
-    form.set('width', String(adWidth))
-    form.set('height', String(adHeight))
-    form.set('startsAt', dateFrom)
-    form.set('endsAt', dateTo)
 
-    try {
-      const response = await fetch('/api/campaigns', {
-        method: 'POST',
-        body: form,
-        credentials: 'include',
-        headers: previewAuthorizationHeaders(),
-      })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error || 'Unable to save campaign.')
-      const campaign: StoredCampaign = {
-        ...result.campaign,
-        city: initialDimensions?.city || initialCampaign?.city || 'Chennai',
+    // Delay Sign Up until Checkout: guests preview locally without hitting a login wall
+    if (!user) {
+      const guestCampaign: StoredCampaign = {
+        id: 'guest-draft',
+        name: finalAdName,
+        brandName: finalBrandName,
+        headline: finalHeadline,
+        description: finalDesc,
+        callToAction: ctaType,
+        width: adWidth,
+        height: adHeight,
+        startsAt: dateFrom,
+        endsAt: dateTo,
+        status: 'draft',
+        city: initialDimensions?.city || initialCampaign?.city || 'Mumbai',
         slotId: initialDimensions?.slotId || initialCampaign?.slotId || 1,
         slotIdentifier: initialDimensions?.slotIdentifier || initialCampaign?.slotIdentifier,
         sizeCategory,
-        durationDays: days || Number(durationPreset) || 30,
+        durationDays: days || Number(durationPreset) || 1,
         subtotal: dynamicPrice.subtotal,
         gstAmount: dynamicPrice.gstAmount,
         totalAmount: dynamicPrice.totalAmount,
         addons: (initialDimensions?.addons as any) || initialCampaign?.addons,
+        creative: {
+          id: 'guest-creative',
+          url: localPreviewUrl || savedCampaign?.creative?.url || '',
+          alt: finalBrandName,
+          width: adWidth,
+          height: adHeight,
+        },
       }
-      setSavedCampaign(campaign)
-      onCampaignSaved(campaign)
+      setSavedCampaign(guestCampaign)
+      setIsSaving(false)
+      setStep(2)
+      return
+    }
+
+    try {
+      await uploadCampaignToServer()
       setStep(2)
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Unable to save campaign.')
@@ -205,6 +282,15 @@ export function CreateAdScreen({
         onNavigate={onNavigate}
         onBack={() => setStep(2)}
         campaign={savedCampaign}
+        user={user}
+        onAuthenticated={onAuthenticated}
+        onPaymentConfirmed={onRefreshCampaigns}
+        onBeforeCheckout={async () => {
+          if (savedCampaign && savedCampaign.id !== 'guest-draft') {
+            return savedCampaign
+          }
+          return uploadCampaignToServer()
+        }}
       />
     )
 
@@ -261,9 +347,9 @@ export function CreateAdScreen({
                   </div>
                   <div className="flex-1 grid grid-cols-3 gap-4">
                     {[
-                      ['Space ID', 'CHN-A-1024'],
-                      ['Canvas', 'Chennai Main Canvas'],
-                      ['Location', 'Chennai, Tamil Nadu'],
+                      ['Space ID', initialDimensions?.slotIdentifier || initialCampaign?.slotIdentifier || `SLOT-${initialDimensions?.slotId || 1}`],
+                      ['Canvas', `${initialDimensions?.city || initialCampaign?.city || 'Mumbai'} Main Canvas`],
+                      ['Location', `${initialDimensions?.city || initialCampaign?.city || 'Mumbai'}, India`],
                     ].map(([k, v]) => (
                       <div key={k}>
                         <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">
