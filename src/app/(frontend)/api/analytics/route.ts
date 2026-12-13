@@ -1,6 +1,7 @@
 import { appAuth } from '@/lib/app-auth'
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
+import { isOwnerEmail } from '@/constants/auth'
 
 export async function GET(request: Request) {
   try {
@@ -68,6 +69,7 @@ export async function GET(request: Request) {
       })
 
       for (const doc of logsResult.docs as any[]) {
+        if (doc.actorType === 'admin' || isOwnerEmail(doc.actorEmail)) continue
         const cid = String(doc.resourceId)
         if (!byCampaign[cid]) {
           byCampaign[cid] = { impressions: 0, clicks: 0, ctr: 0 }

@@ -79,6 +79,9 @@ export async function GET(request: Request) {
     ])
 
     const isAdminAccount = (u: any) => u.role === 'admin' || isOwnerEmail(u.email)
+    const adminUserIdSet = new Set(
+      usersResult.docs.filter(isAdminAccount).map((u: any) => String(u.id)),
+    )
     const totalUsers = usersResult.totalDocs || 0
     const activeAdvertisers = usersResult.docs.filter((u: any) => !isAdminAccount(u)).length
     const serializedUsers = usersResult.docs.map((u: any) => ({
@@ -96,11 +99,18 @@ export async function GET(request: Request) {
     )
     const totalCampaigns = validCampaignDocs.length
 
-    // Real impressions and clicks per campaign
+    // Real impressions and clicks per campaign (exclude any admin view/click events)
     const campaignAnalyticsMap: Record<string, { impressions: number; clicks: number }> = {}
     let totalImpressions = 0
     let totalClicks = 0
     for (const doc of analyticsLogs.docs as any[]) {
+      if (
+        doc.actorType === 'admin' ||
+        isOwnerEmail(doc.actorEmail) ||
+        adminUserIdSet.has(String(doc.actorId))
+      ) {
+        continue
+      }
       const cid = String(doc.resourceId)
       if (!campaignAnalyticsMap[cid]) campaignAnalyticsMap[cid] = { impressions: 0, clicks: 0 }
       if (doc.action === 'campaign.click') {

@@ -331,8 +331,11 @@ export async function POST(request: Request) {
       amount: paymentDoc.amount,
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unable to verify Razorpay payment.'
+    const rawMessage = error instanceof Error ? error.message : 'Unable to verify Razorpay payment.'
     console.error('[Razorpay Verify Error]', error)
-    return Response.json({ error: message }, { status: 400 })
+    const safeMessage = /Failed query:|select |insert |update |params:/i.test(rawMessage)
+      ? 'Payment was received by Razorpay, but recording settlement encountered a temporary server issue. Automatic webhook sync will complete activation shortly.'
+      : rawMessage
+    return Response.json({ error: safeMessage }, { status: 400 })
   }
 }

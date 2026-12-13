@@ -1,6 +1,7 @@
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { getPayloadClient } from '@/lib/payload'
 import { CITY_SEO_DATA } from '@/lib/seo'
+import { isOwnerEmail } from '@/constants/auth'
 import { isCampaignExpired, sweepExpiredCampaignsAndSlots } from '@/lib/campaigns/expiry'
 
 const DEFAULT_CITY_SPACES = 30 // Matches generateAvailableGrid(6x5) in /api/inventory/slots
@@ -134,9 +135,10 @@ export async function GET(request: Request) {
       citySlotMap[cityKey].occupiedIds.add(cid)
     }
 
-    // Aggregate real impressions and clicks per city from audit-logs
+    // Aggregate real impressions and clicks per city from audit-logs (excluding admins)
     const cityAnalytics: Record<string, { impressions: number; clicks: number }> = {}
     for (const log of analyticsLogs.docs as any[]) {
+      if (log.actorType === 'admin' || isOwnerEmail(log.actorEmail)) continue
       const cid = String(log.resourceId || '')
       const logCity = log.changes?.city
         ? normalizeCityKey(String(log.changes.city))

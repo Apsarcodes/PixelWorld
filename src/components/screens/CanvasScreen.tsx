@@ -6,6 +6,7 @@ import { SelectSpacePanel, type SelectedSpaceConfig } from '@/components/screens
 import { CreateAdScreen } from '@/components/screens/CreateAdScreen'
 import { CELL, CANVAS_W, CANVAS_H, FILTER_CATEGORIES, normalizeCategory } from '@/constants/canvas'
 import { isOwnerEmail } from '@/constants/auth'
+import { previewAuthorizationHeaders } from '@/lib/session'
 import { CITY_SEO_DATA } from '@/lib/seo'
 import { SIZE_CONFIGS, type SizeCategory } from '@/lib/pricing'
 
@@ -71,6 +72,7 @@ export function CanvasScreen({
   const touchMovedRef = useRef<boolean>(false)
   const touchStartPointRef = useRef<{ x: number; y: number } | null>(null)
 
+  const viewerIsAdmin = Boolean(user && (user.role === 'admin' || isOwnerEmail(user.email)))
   const activeCity = selectedCity || 'mumbai'
   const cityMeta = CITY_SEO_DATA.find(
     (c) => c.slug === activeCity.toLowerCase() || c.name.toLowerCase() === activeCity.toLowerCase(),
@@ -80,10 +82,14 @@ export function CanvasScreen({
 
   const trackAdClick = useCallback(
     (tile: CanvasTile, actionLabel: string) => {
-      if (!tile.campaignId) return
+      if (!tile.campaignId || viewerIsAdmin) return
       fetch('/api/analytics/track', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...previewAuthorizationHeaders(),
+        },
         body: JSON.stringify({
           type: 'click',
           campaignId: tile.campaignId,
@@ -99,7 +105,7 @@ export function CanvasScreen({
       )
       setSelectedAd((prev) => (prev && prev.id === tile.id ? { ...prev, clicks: nextClicks } : prev))
     },
-    [activeCity],
+    [activeCity, viewerIsAdmin],
   )
 
   const reloadSlots = useCallback(
@@ -122,11 +128,27 @@ export function CanvasScreen({
             ),
           )
           const trackingKey = `${cityToLoad}:${liveCampaignIds.join(',')}`
-          if (liveCampaignIds.length > 0 && trackedImpressionKeyRef.current !== trackingKey) {
+          const seenStorageKey = `pixelworld_seen_${trackingKey}`
+          const alreadySeenThisSession =
+            typeof window !== 'undefined' && sessionStorage.getItem(seenStorageKey) === '1'
+
+          if (
+            !viewerIsAdmin &&
+            liveCampaignIds.length > 0 &&
+            trackedImpressionKeyRef.current !== trackingKey &&
+            !alreadySeenThisSession
+          ) {
             trackedImpressionKeyRef.current = trackingKey
+            try {
+              if (typeof window !== 'undefined') sessionStorage.setItem(seenStorageKey, '1')
+            } catch {}
             fetch('/api/analytics/track', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                ...previewAuthorizationHeaders(),
+              },
               body: JSON.stringify({
                 type: 'impression',
                 campaignIds: liveCampaignIds,
@@ -142,7 +164,7 @@ export function CanvasScreen({
         setIsLoadingSlots(false)
       }
     },
-    [selectedCity],
+    [selectedCity, viewerIsAdmin],
   )
 
   useEffect(() => {

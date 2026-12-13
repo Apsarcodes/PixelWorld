@@ -1055,10 +1055,10 @@ export function CheckoutScreen({
               <ArrowLeft size={13} /> Back to Ad Customization
             </button>
 
-            <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/8 border border-amber-500/15">
-              <AlertTriangle size={14} className="text-amber-500 mt-0.5 shrink-0" />
-              <p className="text-xs text-amber-600 font-['Inter'] leading-relaxed">
-                Your campaign creative will undergo automated content validation and manual moderation before going live.
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-[#00A882]/8 border border-[#00A882]/20">
+              <ShieldCheck size={14} className="text-[#00A882] mt-0.5 shrink-0" />
+              <p className="text-xs text-[#007A5E] font-['Inter'] leading-relaxed">
+                Instant Activation: Once Razorpay confirms payment, your ad goes live on the selected city canvas automatically and your 18% GST invoice is issued.
               </p>
             </div>
           </div>

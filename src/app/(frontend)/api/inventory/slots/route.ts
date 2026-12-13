@@ -1,5 +1,6 @@
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { getPayloadClient } from '@/lib/payload'
+import { isOwnerEmail } from '@/constants/auth'
 import { isCampaignExpired, sweepExpiredCampaignsAndSlots } from '@/lib/campaigns/expiry'
 import type { CanvasTile } from '@/types/pixelworld'
 
@@ -56,7 +57,7 @@ let cachedCities: { ts: number; map: Record<string, { id: string | number; name:
 const CITY_CACHE_MS = 10 * 60 * 1000
 
 const analyticsCache = new Map<string, { ts: number; stats: Record<string, { views: number; clicks: number }> }>()
-const ANALYTICS_CACHE_MS = 30 * 1000
+const ANALYTICS_CACHE_MS = 10 * 1000
 
 async function getCityEntry(payload: any, normalizedCity: string) {
   const now = Date.now()
@@ -248,6 +249,7 @@ export async function GET(request: Request) {
             })
 
             for (const log of analyticsLogs.docs as any[]) {
+              if (log.actorType === 'admin' || isOwnerEmail(log.actorEmail)) continue
               const cid = String(log.resourceId)
               if (!campaignStats[cid]) campaignStats[cid] = { views: 0, clicks: 0 }
               if (log.action === 'campaign.click') campaignStats[cid].clicks += 1
@@ -281,8 +283,8 @@ export async function GET(request: Request) {
             color: isRealPublishedAd ? doc.color || '#6C5FE6' : undefined,
             textColor: '#fff',
             emoji: isRealPublishedAd ? doc.emoji || '📢' : undefined,
-            views: isRealPublishedAd ? String(realCounts?.views ?? Number(doc.views || 0)) : '0',
-            clicks: isRealPublishedAd ? String(realCounts?.clicks ?? Number(doc.clicks || 0)) : '0',
+            views: isRealPublishedAd ? String(realCounts?.views ?? 0) : '0',
+            clicks: isRealPublishedAd ? String(realCounts?.clicks ?? 0) : '0',
             category: doc.category || 'General',
             adTitle: isRealPublishedAd ? campaign.headline || campaign.name : undefined,
             creativeUrl,

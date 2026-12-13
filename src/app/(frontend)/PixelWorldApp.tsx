@@ -43,6 +43,13 @@ export default function PixelWorldApp({
   })
 
   const [authErrorBanner, setAuthErrorBanner] = useState('')
+  const [authChecking, setAuthChecking] = useState<boolean>(() => {
+    if (!adminHostMode || initialUser) return false
+    if (typeof window !== 'undefined' && localStorage.getItem('pixelworld_signed_out') === 'true') {
+      return false
+    }
+    return true
+  })
   const currentUserRef = useRef<AppUser | null>(currentUser)
   useEffect(() => {
     currentUserRef.current = currentUser
@@ -229,6 +236,7 @@ export default function PixelWorldApp({
     // If user explicitly signed out, do NOT auto-login on refresh unless auth_success was just triggered
     if (typeof window !== 'undefined' && localStorage.getItem('pixelworld_signed_out') === 'true') {
       setCurrentUser(null)
+      setAuthChecking(false)
       return
     }
 
@@ -303,6 +311,9 @@ export default function PixelWorldApp({
         if (!initialUser) {
           setCurrentUser(null)
         }
+      })
+      .finally(() => {
+        setAuthChecking(false)
       })
   }, [initialUser])
 
@@ -496,6 +507,19 @@ export default function PixelWorldApp({
 
   // Dedicated Admin Subdomain Gate (`admin.pixelword.in`)
   if (adminHostMode) {
+    if (!currentUser && authChecking) {
+      return (
+        <div className="min-h-screen bg-[#F4F6FB] flex items-center justify-center p-6">
+          <div className="rounded-3xl border border-black/8 bg-white px-8 py-7 shadow-lg flex items-center gap-3">
+            <div className="w-5 h-5 rounded-full border-2 border-[#6C5FE6] border-t-transparent animate-spin" />
+            <span className="text-sm font-['Outfit'] font-semibold text-foreground">
+              Opening PixelWord Admin Portal…
+            </span>
+          </div>
+        </div>
+      )
+    }
+
     if (!currentUser) {
       return (
         <LoginScreen

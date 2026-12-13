@@ -245,7 +245,7 @@ export function UserProfileScreen({
             onClick={() => onNavigate('dashboard')}
             className="flex items-center gap-2 text-muted-foreground hover:text-foreground text-sm font-['Outfit'] transition-colors"
           >
-            <ArrowLeft size={16} /> Dashboard
+            <ArrowLeft size={16} /> {user.role === 'admin' ? 'Admin Portal' : 'Dashboard'}
           </button>
           <span className="text-black/15">·</span>
           <span className="font-['Outfit'] font-bold text-foreground">Account & Access</span>
