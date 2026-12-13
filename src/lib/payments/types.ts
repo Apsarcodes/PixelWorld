@@ -30,6 +30,7 @@ export interface CreatePaymentOrderParams {
 export interface PaymentOrderResult {
   paymentId: string
   orderId: string
+  razorpayOrderId?: string
   amount: number
   amountPaise: number
   currency: string
@@ -63,11 +64,15 @@ export interface VerifiedWebhookEvent {
   event: 'payment.success' | 'payment.failed' | 'payment.expired' | string
   paymentId: string
   orderId: string
+  razorpayOrderId?: string
+  razorpayPaymentId?: string
   amount: number
   status: PaymentStatus
   timestamp: number
   deliveryId?: string
   transactionId?: string
+  vpa?: string
+  method?: string
   metadata?: Record<string, unknown>
   raw: Record<string, unknown>
 }

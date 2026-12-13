@@ -3,6 +3,10 @@ import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isOwnerEmail } from '@/constants/auth'
 import { sendPaymentRefundedEmail } from '@/lib/email/resend'
+import {
+  isRazorpayConfigured,
+  refundRazorpayPayment,
+} from '@/lib/payments/razorpay-provider'
 
 export async function POST(request: Request) {
   try {
@@ -57,6 +61,26 @@ export async function POST(request: Request) {
       return Response.json({ error: 'This payment has already been refunded.' }, { status: 400 })
     }
 
+    // Issue real gateway refund via Razorpay if this transaction was processed on Razorpay
+    let gatewayRefundId: string | undefined
+    const rzpPaymentId =
+      paymentDoc?.metadata?.razorpayPaymentId ||
+      (typeof paymentDoc?.transactionHash === 'string' &&
+      paymentDoc.transactionHash.startsWith('pay_')
+        ? paymentDoc.transactionHash
+        : undefined)
+
+    if (paymentDoc.provider === 'razorpay' && rzpPaymentId && isRazorpayConfigured()) {
+      const rzpRefund = await refundRazorpayPayment({
+        razorpayPaymentId: String(rzpPaymentId),
+        notes: {
+          reason: reason.slice(0, 200),
+          refundedBy: String(user.email),
+        },
+      })
+      gatewayRefundId = rzpRefund.id
+    }
+
     // 2. Mark payment as refunded
     const updatedPayment = await payload.update({
       collection: 'payments' as any,
@@ -68,6 +92,7 @@ export async function POST(request: Request) {
           refundedAt: new Date().toISOString(),
           refundReason: reason,
           refundedBy: user.email,
+          ...(gatewayRefundId ? { gatewayRefundId } : {}),
         },
       },
       overrideAccess: true,

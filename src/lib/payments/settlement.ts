@@ -1,5 +1,6 @@
 import type { Payload } from 'payload'
 import { sendOrderConfirmationEmail } from '@/lib/email/resend'
+import { isRazorpayConfigured } from './razorpay-provider'
 
 const INVALID_UTRS = new Set([
   '000000000000',
@@ -37,6 +38,7 @@ export function validateUpiUtr(rawUtr: unknown): { valid: boolean; utr: string; 
 }
 
 export function isLiveExternalGatewayConfigured(): boolean {
+  if (isRazorpayConfigured()) return true
   const url = process.env.YOUPI_API_URL || process.env.PAYMENT_API_URL
   if (!url) return false
   return !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(url.trim())
@@ -181,13 +183,14 @@ export async function finalizeVerifiedPaymentSettlement({
   // 5. Notify user
   if (userId) {
     try {
+      const refText = utr ? ` (Ref: ${utr})` : ''
       await payload.create({
         collection: 'notifications' as any,
         data: {
           user: userId,
           ...(organizationId ? { organization: organizationId } : {}),
           title: 'Payment Verified & Ad Live',
-          message: `Your UPI payment (UTR: ${utr}) of ₹${totalAmount.toLocaleString('en-IN')} has been verified. Your campaign #${campaignId || ''} is now LIVE on the canvas!`,
+          message: `Your payment${refText} of ₹${totalAmount.toLocaleString('en-IN')} has been verified. Your campaign #${campaignId || ''} is now LIVE on the canvas!`,
           type: 'success',
           read: false,
         },

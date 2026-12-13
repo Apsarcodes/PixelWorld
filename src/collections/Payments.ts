@@ -24,10 +24,11 @@ export const Payments: CollectionConfig = {
       name: 'provider',
       type: 'select',
       options: [
+        { label: 'Razorpay', value: 'razorpay' },
         { label: 'YouPI-PG (UPI)', value: 'youpi-pg' },
         { label: 'Manual/Offline', value: 'manual' },
       ],
-      defaultValue: 'youpi-pg',
+      defaultValue: 'razorpay',
       required: true,
     },
     { name: 'transactionHash', type: 'text', index: true },

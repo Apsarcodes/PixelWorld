@@ -11,6 +11,20 @@ export async function POST(request: Request) {
     }
 
     const rawBody = await request.text()
+
+    // 1. Razorpay Webhook (`x-razorpay-signature`)
+    const razorpaySignature = request.headers.get('x-razorpay-signature')
+    if (razorpaySignature) {
+      const eventId = request.headers.get('x-razorpay-event-id')
+      const result = await paymentService.processRazorpayWebhook(
+        rawBody,
+        razorpaySignature,
+        eventId,
+      )
+      return Response.json({ received: true, provider: 'razorpay', result }, { status: 200 })
+    }
+
+    // 2. Fallback YouPI-PG / Generic Webhook
     const signatureHeader =
       request.headers.get('x-gateway-signature') ||
       request.headers.get('x-gateway-signature-v2') ||

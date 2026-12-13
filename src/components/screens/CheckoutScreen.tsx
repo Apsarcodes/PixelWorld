@@ -26,6 +26,37 @@ import { previewAuthorizationHeaders, savePreviewSession } from '@/lib/session'
 import { calculateDynamicPrice, validateIndianGstin } from '@/lib/pricing'
 import { printGstInvoicePdf } from '@/lib/invoice-pdf'
 
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void
+      on: (event: string, cb: (response: any) => void) => void
+    }
+  }
+}
+
+function loadRazorpayCheckoutScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false)
+  if (window.Razorpay) return Promise.resolve(true)
+
+  return new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
+    )
+    if (existing) {
+      existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)), { once: true })
+      existing.addEventListener('error', () => resolve(false), { once: true })
+      return
+    }
+    const script = document.createElement('script')
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+    script.async = true
+    script.onload = () => resolve(Boolean(window.Razorpay))
+    script.onerror = () => resolve(false)
+    document.body.appendChild(script)
+  })
+}
+
 export function CheckoutScreen({
   onNavigate,
   onBack,
@@ -81,6 +112,10 @@ export function CheckoutScreen({
   const [paymentDetails, setPaymentDetails] = useState<{
     orderId: string
     paymentId: string
+    gateway?: 'razorpay' | 'youpi'
+    razorpayOrderId?: string
+    razorpayKeyId?: string
+    invoiceNumber?: string
     amount: number
     subtotal?: number
     gstAmount?: number
@@ -270,6 +305,9 @@ export function CheckoutScreen({
       setPaymentDetails({
         orderId: data.orderId,
         paymentId: data.paymentId,
+        gateway: data.gateway,
+        razorpayOrderId: data.razorpayOrderId,
+        razorpayKeyId: data.razorpayKeyId,
         amount: data.amount,
         subtotal: data.subtotal,
         gstAmount: data.gstAmount,
@@ -278,8 +316,110 @@ export function CheckoutScreen({
         upiQrString: data.upiQrString,
         liveGateway: Boolean(data.liveGateway),
       })
-      setShowManualUtr(!data.liveGateway)
 
+      if (data.gateway === 'razorpay' && data.razorpayKeyId && data.razorpayOrderId) {
+        const scriptLoaded = await loadRazorpayCheckoutScript()
+        if (!scriptLoaded || !window.Razorpay) {
+          throw new Error(
+            'Unable to load Razorpay Checkout. Please disable any ad-blocker and try again.',
+          )
+        }
+
+        const rzp = new window.Razorpay({
+          key: data.razorpayKeyId,
+          amount: data.amountPaise || Math.round(Number(data.amount) * 100),
+          currency: 'INR',
+          name: 'PixelWord',
+          description: `${resolvedCampaign?.brandName || resolvedCampaign?.name || 'Ad Slot'} · ${pricing.city}`,
+          order_id: data.razorpayOrderId,
+          prefill: {
+            name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || undefined,
+            email: user.email,
+            contact: user.phone || undefined,
+          },
+          notes: {
+            orderId: data.orderId,
+            city: pricing.city,
+          },
+          theme: {
+            color: '#6C5FE6',
+          },
+          handler: async (rzpResponse: Record<string, string>) => {
+            setIsConfirming(true)
+            setError('')
+            try {
+              const verifyRes = await fetch('/api/payments/verify', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...previewAuthorizationHeaders(),
+                },
+                credentials: 'include',
+                body: JSON.stringify({
+                  razorpay_order_id: rzpResponse.razorpay_order_id,
+                  razorpay_payment_id: rzpResponse.razorpay_payment_id,
+                  razorpay_signature: rzpResponse.razorpay_signature,
+                  orderId: data.orderId,
+                  campaignId:
+                    resolvedCampaign?.id && resolvedCampaign.id !== 'guest-draft'
+                      ? resolvedCampaign.id
+                      : undefined,
+                  slotId: resolvedCampaign?.slotId,
+                  campaignName: resolvedCampaign?.name || resolvedCampaign?.brandName,
+                  city: pricing.city,
+                  days: pricing.durationDays,
+                  ...(gstinCheck.gstin ? { gstin: gstinCheck.gstin } : {}),
+                }),
+              })
+
+              const verifyData = await verifyRes.json().catch(() => ({}))
+              if (!verifyRes.ok) {
+                throw new Error(verifyData.error || 'Payment verification failed.')
+              }
+
+              setSubmittedUtr(verifyData.utr || rzpResponse.razorpay_payment_id)
+              setPaymentDetails((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      paymentId: verifyData.paymentId || rzpResponse.razorpay_payment_id,
+                      invoiceNumber: verifyData.invoiceNumber,
+                    }
+                  : prev,
+              )
+              setPendingVerification(false)
+              setPaymentSuccess(true)
+              onPaymentConfirmed?.()
+            } catch (verifyErr) {
+              setError(
+                verifyErr instanceof Error
+                  ? verifyErr.message
+                  : 'Payment completed on Razorpay, verifying settlement...',
+              )
+            } finally {
+              setIsConfirming(false)
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              setLoading(false)
+            },
+          },
+        })
+
+        rzp.on('payment.failed', (failureRes: any) => {
+          setError(
+            failureRes?.error?.description ||
+              'Payment was declined or cancelled. Please retry.',
+          )
+          setLoading(false)
+        })
+
+        rzp.open()
+        return
+      }
+
+      setShowManualUtr(!data.liveGateway)
       setShowUpiModal(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Payment initiation failed. Please try again.')
@@ -419,7 +559,7 @@ export function CheckoutScreen({
             <span className="font-semibold text-foreground">
               {campaign?.brandName || 'your campaign'}
             </span>{' '}
-            has been verified and confirmed via UPI.
+            has been verified and confirmed.
           </p>
           <div className="rounded-xl border border-black/6 bg-[#EDF0F8] p-4 text-xs font-['JetBrains_Mono'] space-y-1.5 text-left">
             <div>
@@ -515,7 +655,7 @@ export function CheckoutScreen({
                   className="flex-1 justify-center"
                   onClick={() =>
                     printGstInvoicePdf({
-                      invoiceNumber: paymentDetails?.orderId || 'INV-PIXELWORD',
+                      invoiceNumber: paymentDetails?.invoiceNumber || paymentDetails?.orderId || 'INV-PIXELWORD',
                       orderId: paymentDetails?.orderId,
                       issueDate: new Date().toLocaleDateString('en-IN'),
                       status: 'PAID',
@@ -592,7 +732,7 @@ export function CheckoutScreen({
                 ['Ad Space ID', campaign?.slotIdentifier || `CHN-A-${campaign?.slotId || 1024}`],
                 ['Size / Dimensions', `${pricing.dimensions} (${pricing.sizeCategory})`],
                 ['Duration', `${pricing.durationDays} Day${pricing.durationDays !== 1 ? 's' : ''}`],
-                ['Payment Method', 'Direct Bank UPI & QR'],
+                ['Payment Method', 'Razorpay (UPI QR, Cards & NetBanking)'],
               ].map(([k, v]) => (
                 <div
                   key={k}
@@ -742,49 +882,49 @@ export function CheckoutScreen({
             </div>
 
             {method === 'upi' && (
-              <div className="space-y-4">
-                <div className="p-4 rounded-xl bg-[#6C5FE6]/5 border border-[#6C5FE6]/20 flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-[#6C5FE6]/15 flex items-center justify-center text-[#6C5FE6]">
-                    <QrCode size={22} />
-                  </div>
-                  <div>
-                    <div className="text-sm font-['Outfit'] font-bold text-foreground">
-                      Instant UPI &amp; QR Settlement
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      Scan dynamic UPI QR or pay via GPay, PhonePe, Paytm with 0% platform fees
-                    </div>
-                  </div>
+              <div className="p-4 rounded-xl bg-[#6C5FE6]/5 border border-[#6C5FE6]/20 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#6C5FE6]/15 flex items-center justify-center text-[#6C5FE6] shrink-0">
+                  <QrCode size={22} />
                 </div>
                 <div>
-                  <label className="block text-sm font-['Outfit'] font-semibold text-foreground mb-2">
-                    UPI ID / VPA (Optional)
-                  </label>
-                  <input
-                    value={upiId}
-                    onChange={(e) => setUpiId(e.target.value)}
-                    placeholder="yourname@okhdfcbank"
-                    className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-3 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
-                  />
+                  <div className="text-sm font-['Outfit'] font-bold text-foreground">
+                    Instant UPI QR &amp; App Intent
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Scan Dynamic UPI QR or tap GPay, PhonePe, Paytm, or BHIM inside Razorpay Checkout — closes automatically once paid.
+                  </div>
                 </div>
               </div>
             )}
 
             {method === 'card' && (
-              <div className="space-y-3">
-                <input
-                  placeholder="Card Number"
-                  className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-3 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
-                />
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    placeholder="MM / YY"
-                    className="bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-3 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
-                  />
-                  <input
-                    placeholder="CVV"
-                    className="bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-3 text-sm font-['Outfit'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]/50"
-                  />
+              <div className="p-4 rounded-xl bg-[#6C5FE6]/5 border border-[#6C5FE6]/20 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#6C5FE6]/15 flex items-center justify-center text-[#6C5FE6] shrink-0">
+                  <ShieldCheck size={22} />
+                </div>
+                <div>
+                  <div className="text-sm font-['Outfit'] font-bold text-foreground">
+                    Credit &amp; Debit Cards (PCI-DSS Secured)
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Visa, Mastercard &amp; RuPay details are entered securely inside Razorpay Checkout when you click Pay below.
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {method === 'netbanking' && (
+              <div className="p-4 rounded-xl bg-[#6C5FE6]/5 border border-[#6C5FE6]/20 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#6C5FE6]/15 flex items-center justify-center text-[#6C5FE6] shrink-0">
+                  <ShieldCheck size={22} />
+                </div>
+                <div>
+                  <div className="text-sm font-['Outfit'] font-bold text-foreground">
+                    Indian Bank NetBanking &amp; Wallets
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    HDFC, ICICI, SBI, Axis, Kotak and all major banks are available inside Razorpay Checkout.
+                  </div>
                 </div>
               </div>
             )}
@@ -844,7 +984,7 @@ export function CheckoutScreen({
             <div className="border-t border-black/8 pt-4 flex justify-between items-center">
               <div>
                 <span className="font-['Outfit'] font-bold text-foreground text-lg">Total Due</span>
-                <div className="text-[11px] text-muted-foreground">Direct Bank UPI Settlement</div>
+                <div className="text-[11px] text-muted-foreground">Secured by Razorpay Checkout</div>
               </div>
               <span className="font-['Outfit'] font-black text-2xl text-[#6C5FE6]">
                 ₹{pricing.totalAmount.toLocaleString()}
@@ -878,13 +1018,17 @@ export function CheckoutScreen({
             <PrimaryBtn
               className="w-full justify-center"
               onClick={handlePay}
-              disabled={loading || !user}
+              disabled={loading || isConfirming || !user}
             >
               {!user ? (
                 <>Complete Sign In Left to Pay</>
+              ) : isConfirming ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> Confirming Settlement…
+                </>
               ) : loading ? (
                 <>
-                  <Loader2 size={16} className="animate-spin" /> Preparing Payment…
+                  <Loader2 size={16} className="animate-spin" /> Opening Razorpay…
                 </>
               ) : (
                 <>
@@ -893,7 +1037,7 @@ export function CheckoutScreen({
               )}
             </PrimaryBtn>
 
-            {paymentDetails && (
+            {paymentDetails && paymentDetails.gateway !== 'razorpay' && (
               <button
                 type="button"
                 onClick={() => setShowUpiModal(true)}
