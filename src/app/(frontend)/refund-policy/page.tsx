@@ -43,7 +43,7 @@ export default function RefundPolicyPage() {
             Refund &amp; Cancellation Policy
           </h1>
           <p className="text-xs font-['JetBrains_Mono'] text-muted-foreground">
-            Last Updated: December 2026 · PixelWord (Rafim Media)
+            Last Updated: December 2026 · PixelWord (pixelword.in)
           </p>
         </div>
 
@@ -56,8 +56,8 @@ export default function RefundPolicyPage() {
           </p>
           <ul className="list-disc pl-5 space-y-1.5">
             <li>If the ad does not go live automatically within <strong>4 business hours</strong>, email your Order ID and 12-digit UTR to{' '}
-              <a href="mailto:support@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
-                support@pixelword.in
+              <a href="mailto:founder@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
+                founder@pixelword.in
               </a>.</li>
             <li>Our team will verify bank settlement immediately and either activate your full booked campaign duration (starting from activation time, so you lose zero paid days) or issue a <strong>100% refund</strong>.</li>
             <li>Duplicate payments or accidental double-debits for the same Order ID are refunded 100% upon UTR verification.</li>

@@ -1,7 +1,7 @@
 import 'server-only'
 
 import crypto from 'crypto'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { jwtSign } from 'payload'
 import { getPayloadClient } from '@/lib/payload'
 import type { User } from '@/payload-types'
@@ -11,6 +11,18 @@ const APP_SESSION_COOKIE = 'app-session'
 const SESSION_SECONDS = 60 * 60 * 24 * 7
 export const isEmbeddedPreviewRuntime = () =>
   process.env.FIGMA === '1' || Boolean(process.env.FIGMA_PUBLIC_URL)
+
+async function getSharedCookieDomain(): Promise<string | undefined> {
+  try {
+    const hdrs = await headers()
+    const rawHost = hdrs.get('x-forwarded-host') || hdrs.get('host') || ''
+    const hostname = rawHost.split(':')[0].toLowerCase().trim()
+    if (hostname === 'pixelword.in' || hostname.endsWith('.pixelword.in')) {
+      return '.pixelword.in'
+    }
+  } catch {}
+  return undefined
+}
 
 export type AppUser = {
   id: string | number
@@ -46,6 +58,7 @@ function toAppUser(user: Record<string, unknown>): AppUser {
 async function setSessionCookie(token: string, exp?: number) {
   const store = await cookies()
   const embeddedPreview = isEmbeddedPreviewRuntime()
+  const domain = embeddedPreview ? undefined : await getSharedCookieDomain()
   const options = {
     httpOnly: true,
     sameSite: embeddedPreview ? ('none' as const) : ('lax' as const),
@@ -53,6 +66,7 @@ async function setSessionCookie(token: string, exp?: number) {
     partitioned: embeddedPreview,
     priority: 'high' as const,
     path: '/',
+    ...(domain ? { domain } : {}),
     maxAge: exp ? Math.max(1, exp - Math.floor(Date.now() / 1000)) : SESSION_SECONDS,
   }
   store.set(APP_SESSION_COOKIE, token, options)
@@ -112,6 +126,7 @@ export function createAppAuth() {
     async logout() {
       const store = await cookies()
       const embeddedPreview = isEmbeddedPreviewRuntime()
+      const domain = embeddedPreview ? undefined : await getSharedCookieDomain()
       const clearOptions = {
         httpOnly: true,
         sameSite: embeddedPreview ? ('none' as const) : ('lax' as const),
@@ -123,6 +138,10 @@ export function createAppAuth() {
       }
       store.set(APP_SESSION_COOKIE, '', clearOptions)
       store.set('payload-token', '', clearOptions)
+      if (domain) {
+        store.set(APP_SESSION_COOKIE, '', { ...clearOptions, domain })
+        store.set('payload-token', '', { ...clearOptions, domain })
+      }
       store.delete(APP_SESSION_COOKIE)
       store.delete('payload-token')
     },

@@ -43,7 +43,7 @@ export default function TermsPage() {
             Terms &amp; Conditions
           </h1>
           <p className="text-xs font-['JetBrains_Mono'] text-muted-foreground">
-            Last Updated: December 2026 · PixelWord (Rafim Media, Chennai, India)
+            Last Updated: December 2026 · PixelWord (pixelword.in)
           </p>
         </div>
 
@@ -73,8 +73,8 @@ export default function TermsPage() {
           <h2 className="font-['Outfit'] font-bold text-lg text-foreground">3. Editing Live Campaigns &amp; Expiry</h2>
           <p>
             Advertisers can review active campaign stats in their dashboard at any time. To swap a creative banner or update a CTA destination link during an active run without losing remaining days, open your campaign from the Dashboard or email{' '}
-            <a href="mailto:support@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
-              support@pixelword.in
+            <a href="mailto:founder@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
+              founder@pixelword.in
             </a>{' '}
             with your Campaign ID. Slots automatically expire at the end of the paid duration unless renewed.
           </p>
@@ -83,7 +83,7 @@ export default function TermsPage() {
         <section className="space-y-3 text-sm font-['Inter'] text-muted-foreground leading-relaxed">
           <h2 className="font-['Outfit'] font-bold text-lg text-foreground">4. GST Billing &amp; Governing Law</h2>
           <p>
-            Registered Indian businesses may enter a valid 15-character GSTIN during checkout to record their tax registration on the issued GST invoice. These terms are governed by the laws of India, with courts in Chennai, Tamil Nadu having jurisdiction.
+            Registered Indian businesses may enter a valid 15-character GSTIN during checkout to record their tax registration on the issued GST invoice. These terms are governed by the laws of India.
           </p>
         </section>
 

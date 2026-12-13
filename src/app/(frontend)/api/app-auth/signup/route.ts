@@ -1,4 +1,5 @@
 import { appAuth, isEmbeddedPreviewRuntime } from '@/lib/app-auth'
+import { isOwnerEmail } from '@/constants/auth'
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isStrongPassword, isValidEmail, sanitizeString } from '@/lib/security'
@@ -23,6 +24,17 @@ const categories = new Set<string>(categoryValues)
 
 export async function POST(request: Request) {
   try {
+    const host = (request.headers.get('x-forwarded-host') || request.headers.get('host') || '')
+      .split(':')[0]
+      .toLowerCase()
+      .trim()
+    if (host.startsWith('admin.')) {
+      return Response.json(
+        { error: 'Public registration is disabled on the PixelWord Admin Portal.' },
+        { status: 403 },
+      )
+    }
+
     const ip = getClientIp(request)
     const rateLimit = checkRateLimit(`signup:${ip}`, { limit: 5, windowMs: 60 * 60 * 1000 })
     if (!rateLimit.success) {
@@ -65,6 +77,13 @@ export async function POST(request: Request) {
       return Response.json(
         { error: 'Please enter a valid email address.' },
         { status: 400 },
+      )
+    }
+
+    if (isOwnerEmail(email)) {
+      return Response.json(
+        { error: 'Reserved administrator accounts cannot sign up publicly.' },
+        { status: 403 },
       )
     }
 

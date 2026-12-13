@@ -178,6 +178,34 @@ export async function POST(request: Request) {
       return Response.json({ error: 'Campaign not found' }, { status: 404 })
     }
 
+    // Prevent publishing an unpaid / ₹0 settlement campaign via moderation
+    if (action === 'approve') {
+      const paidRes = await payload.find({
+        collection: 'payments' as any,
+        where: {
+          and: [
+            { campaign: { equals: campaignId } },
+            { status: { equals: 'success' } },
+          ],
+        },
+        limit: 5,
+        depth: 0,
+        overrideAccess: true,
+      })
+      const hasPaidSettlement = (paidRes.docs as any[]).some(
+        (p) => (Number(p.amount) || 0) > 0,
+      )
+      if (!hasPaidSettlement) {
+        return Response.json(
+          {
+            error:
+              'Cannot publish an unpaid campaign (₹0 settlement). Verify the payment under Payments & Billing first.',
+          },
+          { status: 400 },
+        )
+      }
+    }
+
     // 1. Record moderation review
     await payload.create({
       collection: 'moderation-reviews' as any,

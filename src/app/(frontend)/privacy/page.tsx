@@ -7,7 +7,7 @@ import { SITE_URL } from '@/lib/seo'
 export const metadata: Metadata = {
   title: 'Privacy Policy',
   description:
-    'Learn how PixelWord (operated by Rafim Media) collects, uses, and protects your advertiser account, campaign media, and UPI transaction data.',
+    'Learn how PixelWord collects, uses, and protects your advertiser account, campaign media, and UPI transaction data.',
   alternates: {
     canonical: '/privacy',
   },
@@ -43,7 +43,7 @@ export default function PrivacyPolicyPage() {
             Privacy Policy
           </h1>
           <p className="text-xs font-['JetBrains_Mono'] text-muted-foreground">
-            Effective Date: December 2026 · Operated by Rafim Media (Chennai, Tamil Nadu, India)
+            Effective Date: December 2026 · PixelWord (pixelword.in)
           </p>
         </div>
 
@@ -87,8 +87,8 @@ export default function PrivacyPolicyPage() {
           <h2 className="font-['Outfit'] font-bold text-lg text-foreground">5. Contact & Data Requests</h2>
           <p>
             For account deletion, data export, or privacy inquiries, write to{' '}
-            <a href="mailto:support@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
-              support@pixelword.in
+            <a href="mailto:founder@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
+              founder@pixelword.in
             </a>
             .
           </p>

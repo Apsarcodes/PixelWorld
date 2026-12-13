@@ -416,8 +416,8 @@ export function UserProfileScreen({
                 </div>
                 <div className="text-xs text-muted-foreground font-['Inter'] mb-4">
                   Sign out of this session immediately, or contact{' '}
-                  <a href="mailto:support@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
-                    support@pixelword.in
+                  <a href="mailto:founder@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
+                    founder@pixelword.in
                   </a>{' '}
                   if you need full account archival/deletion after active GST invoices are settled.
                 </div>
@@ -430,7 +430,7 @@ export function UserProfileScreen({
                     Sign Out of Account
                   </button>
                   <a
-                    href={`mailto:support@pixelword.in?subject=${encodeURIComponent(`Account Deletion Request — ${user.email}`)}`}
+                    href={`mailto:founder@pixelword.in?subject=${encodeURIComponent(`Account Deletion Request — ${user.email}`)}`}
                     className="px-4 py-2 rounded-xl border border-black/10 bg-white text-foreground text-sm font-['Outfit'] font-semibold hover:bg-black/5 transition-all"
                   >
                     Request Account Deletion

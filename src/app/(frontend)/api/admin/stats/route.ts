@@ -2,6 +2,7 @@ import { appAuth } from '@/lib/app-auth'
 import { getPayloadClient } from '@/lib/payload'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isOwnerEmail } from '@/constants/auth'
+import { isCampaignExpired, sweepExpiredCampaignsAndSlots } from '@/lib/campaigns/expiry'
 
 function normalizeCityKey(raw: string): string {
   const clean = raw.toLowerCase().replace(/\s+ncr$/i, '').trim()
@@ -29,6 +30,7 @@ export async function GET(request: Request) {
     }
 
     const payload = await getPayloadClient()
+    void sweepExpiredCampaignsAndSlots(payload)
 
     const [
       usersResult,
@@ -93,8 +95,6 @@ export async function GET(request: Request) {
       (c: any) => c?.id !== null && c?.id !== undefined,
     )
     const totalCampaigns = validCampaignDocs.length
-    const activeCampaigns = validCampaignDocs.filter((c: any) => c._status === 'published').length
-    const pendingReviews = validCampaignDocs.filter((c: any) => c._status !== 'published').length
 
     // Real impressions and clicks per campaign
     const campaignAnalyticsMap: Record<string, { impressions: number; clicks: number }> = {}
@@ -149,15 +149,17 @@ export async function GET(request: Request) {
     const serializedCampaigns = validCampaignDocs.map((c: any) => {
       const cid = String(c.id)
       const payInfo = paymentByCampaignId[cid]
+      const settledAmount = payInfo?.settledAmount || 0
+      const expired = c._status === 'published' && isCampaignExpired(c)
       return {
         id: c.id,
         name: c.name || `Campaign #${c.id}`,
         brandName: c.brandName || '',
         city: c.city || slotCityByCampaignId[cid] || payInfo?.city || '—',
-        status: c._status || 'draft',
+        status: expired ? 'expired' : c._status || 'draft',
         width: c.width || 100,
         height: c.height || 100,
-        totalAmount: c.totalAmount || payInfo?.settledAmount || payInfo?.latestAmount || 0,
+        totalAmount: settledAmount,
         startsAt: c.startsAt,
         endsAt: c.endsAt,
         createdAt: c.createdAt,
@@ -168,7 +170,7 @@ export async function GET(request: Request) {
     })
 
     const completedPayments = paymentsResult.docs.filter(
-      (p: any) => p.status === 'completed' || p.status === 'success',
+      (p: any) => (p.status === 'completed' || p.status === 'success') && (Number(p.amount) || 0) > 0,
     )
     const totalRevenue = completedPayments.reduce(
       (sum: number, p: any) => sum + (Number(p.amount) || 0),
@@ -203,7 +205,14 @@ export async function GET(request: Request) {
       }
     })
 
-    const publishedCampaignDocs = validCampaignDocs.filter((c: any) => c._status === 'published')
+    // Only count campaigns that are published, unexpired, AND have verified paid settlement (> ₹0)
+    const publishedCampaignDocs = validCampaignDocs.filter((c: any) => {
+      if (c._status !== 'published' || isCampaignExpired(c)) return false
+      const settled = paymentByCampaignId[String(c.id)]?.settledAmount || 0
+      return settled > 0
+    })
+    const activeCampaigns = publishedCampaignDocs.length
+    const pendingReviews = validCampaignDocs.filter((c: any) => c._status !== 'published').length
     const publishedIdSet = new Set(publishedCampaignDocs.map((c: any) => String(c.id)))
 
     // Real expiring campaigns within 7 days

@@ -282,8 +282,8 @@ export function buildGstInvoicePrintHtml(inv: PrintableGstInvoice): string {
       <div>
         <div class="brand">PixelWord</div>
         <div class="brand-sub">
-          Operated by Rafim Media · Chennai, Tamil Nadu, India<br />
-          Web: https://pixelword.in · Billing: billing@pixelword.in
+          PixelWord · India<br />
+          Web: https://pixelword.in · Contact: founder@pixelword.in
         </div>
       </div>
       <div class="inv-meta">
@@ -298,10 +298,9 @@ export function buildGstInvoicePrintHtml(inv: PrintableGstInvoice): string {
       <div class="parties">
         <div class="box">
           <div class="box-label">Supplier Details</div>
-          <div class="box-main">PixelWord (Rafim Media)</div>
-          <div class="box-line">Chennai, Tamil Nadu, India</div>
-          <div class="box-line">Email: billing@pixelword.in</div>
-          <div class="box-line">Support: support@pixelword.in</div>
+          <div class="box-main">PixelWord</div>
+          <div class="box-line">India</div>
+          <div class="box-line">Email: founder@pixelword.in</div>
         </div>
         <div class="box">
           <div class="box-label">Billed To (Advertiser)</div>
@@ -352,7 +351,7 @@ export function buildGstInvoicePrintHtml(inv: PrintableGstInvoice): string {
       <div class="summary-grid">
         <div class="settlement">
           <strong>Payment Settlement Confirmed</strong><br />
-          Mode: Direct NPCI UPI Transfer (rafimmedia-1@oksbi)<br />
+          Mode: Direct NPCI UPI Transfer<br />
           ${inv.utr ? `12-Digit UTR / Reference: <strong class="mono">${esc(inv.utr)}</strong><br />` : ''}
           Status: <strong>${esc(inv.status.toUpperCase())}</strong>
         </div>
@@ -379,7 +378,7 @@ export function buildGstInvoicePrintHtml(inv: PrintableGstInvoice): string {
 
       <div class="footer">
         <span>This is a computer-generated GST Tax Invoice; no physical signature required.</span>
-        <span>Queries: billing@pixelword.in</span>
+        <span>Queries: founder@pixelword.in</span>
       </div>
     </div>
   </div>

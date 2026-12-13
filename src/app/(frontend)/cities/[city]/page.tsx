@@ -279,9 +279,9 @@ export default async function CityLandingPage({
         {/* Support & Legal Footer */}
         <footer className="pt-8 border-t border-black/8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground font-['Inter']">
           <div>
-            PixelWord (Rafim Media) · Support:{' '}
-            <a href="mailto:support@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
-              support@pixelword.in
+            PixelWord · Contact:{' '}
+            <a href="mailto:founder@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
+              founder@pixelword.in
             </a>
           </div>
           <div className="flex flex-wrap gap-4">

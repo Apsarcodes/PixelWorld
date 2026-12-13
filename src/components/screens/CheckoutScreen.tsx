@@ -462,7 +462,7 @@ export function CheckoutScreen({
                 <div>
                   <PwLogo size="sm" />
                   <div className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground mt-2">
-                    Operated by Rafim Media · Chennai, TN, India
+                    PixelWord · pixelword.in
                   </div>
                 </div>
                 <div className="text-right">

@@ -5,6 +5,7 @@ import {
   getGoogleRedirectUri,
   getSiteUrl,
 } from '@/lib/google-auth'
+import { isOwnerEmail } from '@/constants/auth'
 
 export async function GET(request: Request) {
   const url = new URL(request.url)
@@ -50,10 +51,22 @@ export async function GET(request: Request) {
   try {
     const redirectUri = getGoogleRedirectUri(origin)
     const profile = await exchangeGoogleCodeForProfile(code, redirectUri)
+    const isAdminSubdomain = /^https?:\/\/admin\./i.test(origin)
+
+    // Never auto-create or log in standard accounts on the dedicated admin subdomain
+    if (isAdminSubdomain && !isOwnerEmail(profile.email)) {
+      return Response.redirect(
+        `${origin}/?auth_error=${encodeURIComponent('Access denied. Only the 3 authorized PixelWord super-admin accounts can sign in here.')}`,
+        302,
+      )
+    }
+
     await upsertGoogleAccount(profile)
 
-    // Redirect to dashboard where PixelWorldApp auto-detects user session and routes admins if applicable
-    return Response.redirect(`${origin}/?screen=dashboard&auth_success=1`, 302)
+    return Response.redirect(
+      `${origin}/?screen=${isAdminSubdomain ? 'admin' : 'dashboard'}&auth_success=1`,
+      302,
+    )
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Google authentication failed'
     console.error('Google OAuth callback error:', err)

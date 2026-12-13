@@ -47,7 +47,7 @@ function wrapEmailLayout(options: {
   supportEmail?: string
 }): string {
   const gradient = options.accentGradient || 'linear-gradient(135deg, #6C5FE6, #4434B8)'
-  const supportEmail = options.supportEmail || 'support@pixelword.in'
+  const supportEmail = options.supportEmail || 'founder@pixelword.in'
 
   return `<!DOCTYPE html>
 <html>
@@ -79,7 +79,7 @@ function wrapEmailLayout(options: {
     </div>
 
     <div style="text-align: center; padding: 20px 28px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; line-height: 1.6;">
-      <p style="margin: 0 0 4px 0; font-weight: 600; color: #334155;">PixelWord · Rafim Media (Chennai, Tamil Nadu, India)</p>
+      <p style="margin: 0 0 4px 0; font-weight: 600; color: #334155;">PixelWord · pixelword.in</p>
       <p style="margin: 0;">Recipient: ${esc(options.recipientEmail)} • Support: <a href="mailto:${esc(supportEmail)}" style="color: #6C5FE6; text-decoration: none;">${esc(supportEmail)}</a></p>
     </div>
   </div>
@@ -116,7 +116,7 @@ export async function sendEmail({
   }
 
   const sender = process.env.RESEND_FROM_EMAIL || from || SENDERS.notifications
-  const resolvedReplyTo = replyTo || 'support@pixelword.in'
+  const resolvedReplyTo = replyTo || 'founder@pixelword.in'
 
   try {
     const res = await fetch('https://api.resend.com/emails', {
@@ -197,7 +197,7 @@ export async function sendWelcomeEmail(params: { to: string; firstName: string }
     ctaLabel: 'Explore Live City Canvases →',
     ctaUrl: `${siteUrl}/canvas`,
     recipientEmail: params.to,
-    supportEmail: 'support@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -205,7 +205,7 @@ export async function sendWelcomeEmail(params: { to: string; firstName: string }
     subject: 'Welcome to PixelWord — Start Advertising Across 8 Indian Metros',
     html,
     from: SENDERS.welcome,
-    replyTo: 'support@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -236,12 +236,12 @@ export async function sendLoginAlertEmail(params: {
         ['IP Address', params.ipAddress || 'Web Session'],
       ])}
       <p style="font-size: 13px; color: #64748b; line-height: 1.6;">
-        If this was you, no action is needed. If you didn’t recognize this sign-in, please reset your password immediately or email <strong>support@pixelword.in</strong>.
+        If this was you, no action is needed. If you didn’t recognize this sign-in, please reset your password immediately or email <strong>founder@pixelword.in</strong>.
       </p>`,
     ctaLabel: 'Open My Dashboard →',
     ctaUrl: `${siteUrl}/?screen=dashboard`,
     recipientEmail: params.to,
-    supportEmail: 'support@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -249,7 +249,7 @@ export async function sendLoginAlertEmail(params: {
     subject: 'New Sign-In to Your PixelWord Account',
     html,
     from: SENDERS.welcome,
-    replyTo: 'support@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -269,7 +269,7 @@ export async function sendPasswordResetOtpEmail(params: { to: string; otp: strin
         This code expires in <strong>10 minutes</strong>. If you did not request a password reset, you can safely ignore this email.
       </p>`,
     recipientEmail: params.to,
-    supportEmail: 'support@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -277,7 +277,7 @@ export async function sendPasswordResetOtpEmail(params: { to: string; otp: strin
     subject: `${params.otp} is your PixelWord password reset code`,
     html,
     from: SENDERS.security,
-    replyTo: 'support@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -300,12 +300,12 @@ export async function sendPasswordChangedEmail(params: { to: string; firstName?:
         Your PixelWord account password was successfully updated at <strong>${esc(when)}</strong> IST.
       </p>
       <p style="font-size: 13px; color: #64748b; line-height: 1.6;">
-        If you did not authorize this change, please contact <strong>support@pixelword.in</strong> immediately.
+        If you did not authorize this change, please contact <strong>founder@pixelword.in</strong> immediately.
       </p>`,
     ctaLabel: 'Sign In to Account',
     ctaUrl: `${siteUrl}/?screen=login`,
     recipientEmail: params.to,
-    supportEmail: 'support@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -313,7 +313,7 @@ export async function sendPasswordChangedEmail(params: { to: string; firstName?:
     subject: 'Security Alert: Your PixelWord password was changed',
     html,
     from: SENDERS.security,
-    replyTo: 'support@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -359,12 +359,12 @@ export async function sendPaymentPendingReceiptEmail(params: {
       </p>
       ${detailsTable(rows)}
       <p style="font-size: 12px; color: #64748b; line-height: 1.6;">
-        If activation takes longer than 4 business hours, reply to this email or write to <strong>billing@pixelword.in</strong> with your Order ID &amp; UTR.
+        If activation takes longer than 4 business hours, reply to this email or write to <strong>founder@pixelword.in</strong> with your Order ID &amp; UTR.
       </p>`,
     ctaLabel: 'Track Booking in Dashboard →',
     ctaUrl: `${siteUrl}/?screen=dashboard`,
     recipientEmail: params.to,
-    supportEmail: 'billing@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -372,7 +372,7 @@ export async function sendPaymentPendingReceiptEmail(params: {
     subject: `Booking Receipt (${params.orderId}) — UTR Pending Verification | PixelWord`,
     html,
     from: SENDERS.billing,
-    replyTo: 'billing@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -423,7 +423,7 @@ export async function sendOrderConfirmationEmail(params: {
     ctaLabel: 'View Live on Canvas →',
     ctaUrl: canvasUrl,
     recipientEmail: params.to,
-    supportEmail: 'billing@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -431,7 +431,7 @@ export async function sendOrderConfirmationEmail(params: {
     subject: `Payment Confirmed & GST Invoice ${params.invoiceNumber} — PixelWord`,
     html,
     from: SENDERS.billing,
-    replyTo: 'billing@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -466,12 +466,12 @@ export async function sendPaymentRejectedEmail(params: {
         ['Note', params.reason || 'UTR could not be matched with settlement.'],
       ])}
       <p style="font-size: 13px; color: #64748b; line-height: 1.6;">
-        If your bank was debited, reply to this email with your payment screenshot or email <strong>billing@pixelword.in</strong> for immediate manual review.
+        If your bank was debited, reply to this email with your payment screenshot or email <strong>founder@pixelword.in</strong> for immediate manual review.
       </p>`,
     ctaLabel: 'Review Booking in Dashboard',
     ctaUrl: `${siteUrl}/?screen=dashboard`,
     recipientEmail: params.to,
-    supportEmail: 'billing@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -479,7 +479,7 @@ export async function sendPaymentRejectedEmail(params: {
     subject: `Action Needed: UPI Verification Update (${params.paymentId}) — PixelWord`,
     html,
     from: SENDERS.billing,
-    replyTo: 'billing@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -514,7 +514,7 @@ export async function sendPaymentRefundedEmail(params: {
     ctaLabel: 'Open Billing History',
     ctaUrl: `${siteUrl}/?screen=dashboard`,
     recipientEmail: params.to,
-    supportEmail: 'billing@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -522,7 +522,7 @@ export async function sendPaymentRefundedEmail(params: {
     subject: `Refund Processed (₹${params.amount.toLocaleString('en-IN')}) — PixelWord`,
     html,
     from: SENDERS.billing,
-    replyTo: 'billing@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -574,7 +574,7 @@ export async function sendCampaignModerationEmail(params: {
     ctaLabel: isApproved ? 'View on Live Canvas →' : 'Open Dashboard →',
     ctaUrl: isApproved ? `${siteUrl}/canvas` : `${siteUrl}/?screen=dashboard`,
     recipientEmail: params.to,
-    supportEmail: 'support@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -584,7 +584,7 @@ export async function sendCampaignModerationEmail(params: {
       : `Campaign Update (${statusLabel}): "${params.campaignName}" — PixelWord`,
     html,
     from: SENDERS.notifications,
-    replyTo: 'support@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -617,7 +617,7 @@ export async function sendCampaignDeletedEmail(params: {
     ctaLabel: 'Open Advertiser Dashboard',
     ctaUrl: `${siteUrl}/?screen=dashboard`,
     recipientEmail: params.to,
-    supportEmail: 'support@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -625,7 +625,7 @@ export async function sendCampaignDeletedEmail(params: {
     subject: `Campaign Deleted: "${params.campaignName}" — PixelWord`,
     html,
     from: SENDERS.notifications,
-    replyTo: 'support@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -675,7 +675,7 @@ export async function sendCampaignExpiryEmail(params: {
     ctaLabel: 'Renew Campaign Now →',
     ctaUrl: `${siteUrl}/?screen=expiring`,
     recipientEmail: params.to,
-    supportEmail: 'support@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
 
   return sendEmail({
@@ -685,7 +685,7 @@ export async function sendCampaignExpiryEmail(params: {
       : `Expiring Soon (${endDateStr}): "${params.campaignName}" — PixelWord`,
     html,
     from: SENDERS.notifications,
-    replyTo: 'support@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }
 
@@ -700,13 +700,13 @@ export async function sendPasswordResetEmail(params: { to: string; resetToken: s
     ctaLabel: 'Reset Password',
     ctaUrl: resetUrl,
     recipientEmail: params.to,
-    supportEmail: 'support@pixelword.in',
+    supportEmail: 'founder@pixelword.in',
   })
   return sendEmail({
     to: params.to,
     subject: 'Reset your PixelWord password',
     html,
     from: SENDERS.security,
-    replyTo: 'support@pixelword.in',
+    replyTo: 'founder@pixelword.in',
   })
 }

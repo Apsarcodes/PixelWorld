@@ -348,7 +348,7 @@ export function CanvasScreen({
             }
             className="hover:text-foreground"
           >
-            {user ? 'Dashboard' : 'World'}
+            {user ? 'Dashboard' : 'Home'}
           </button>
           <ChevronRight size={12} />
           <button onClick={() => onNavigate('country')} className="hover:text-foreground">

@@ -24,11 +24,17 @@ export default function PixelWorldApp({
   initialUser,
   initialScreen,
   initialCity,
+  isAdminSubdomain = false,
 }: {
   initialUser: AppUser | null
   initialScreen?: Screen
   initialCity?: string
+  isAdminSubdomain?: boolean
 }) {
+  const adminHostMode = Boolean(
+    isAdminSubdomain ||
+      (typeof window !== 'undefined' && window.location.hostname.startsWith('admin.')),
+  )
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
     if (typeof window !== 'undefined' && localStorage.getItem('pixelworld_signed_out') === 'true') {
       return null
@@ -36,6 +42,7 @@ export default function PixelWorldApp({
     return initialUser
   })
 
+  const [authErrorBanner, setAuthErrorBanner] = useState('')
   const currentUserRef = useRef<AppUser | null>(currentUser)
   useEffect(() => {
     currentUserRef.current = currentUser
@@ -198,12 +205,16 @@ export default function PixelWorldApp({
       const searchParams = new URLSearchParams(window.location.search)
       const authError = searchParams.get('auth_error')
       if (authError) {
-        if (authError === 'google_oauth_credentials_missing') {
-          alert(
-            'Google OAuth credentials (GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET) need to be configured in .env.local to enable real Google Sign-In.',
+        const decoded = decodeURIComponent(authError)
+        if (decoded === 'google_oauth_credentials_missing') {
+          setAuthErrorBanner(
+            'Google OAuth credentials (GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET) need to be configured to enable Google Sign-In.',
           )
         } else {
-          alert(`Google Sign-In notice: ${decodeURIComponent(authError)}`)
+          setAuthErrorBanner(decoded)
+        }
+        if (!adminHostMode) {
+          alert(`Google Sign-In notice: ${decoded}`)
         }
         window.history.replaceState({}, '', window.location.pathname)
       }
@@ -234,41 +245,52 @@ export default function PixelWorldApp({
             localStorage.removeItem('pixelworld_signed_out')
           }
           setCurrentUser(result.user)
-          // Session restore & authenticated route guard: never keep logged-in users on welcome/login/signup
-          if (typeof window !== 'undefined' && !initialScreen) {
+          // Session restore & authenticated route guard
+          if (typeof window !== 'undefined') {
             const urlScreen = new URLSearchParams(window.location.search).get('screen') as Screen
-            const saved = localStorage.getItem('pixelworld_active_screen') as Screen
-            const userIsAdmin = result.user.role === 'admin' || isOwnerEmail(result.user.email)
-            const homeScreen = defaultHomeForUser(result.user)
-
-            let resolved: Screen = homeScreen
-            const candidate = urlScreen || saved
-            if (candidate && candidate !== 'landing' && candidate !== 'login' && candidate !== 'signup') {
-              if (candidate.startsWith('admin') && !userIsAdmin) {
-                resolved = 'dashboard'
-              } else if (
-                userIsAdmin &&
-                (candidate === 'dashboard' || candidate === 'expiring' || candidate === 'create-ad' || candidate === 'checkout')
-              ) {
-                resolved = 'admin'
-              } else {
-                resolved = candidate
+            if (adminHostMode) {
+              const userIsAdmin = result.user.role === 'admin' || isOwnerEmail(result.user.email)
+              if (userIsAdmin) {
+                const validAdminScreen =
+                  urlScreen === 'admin-mod' || urlScreen === 'admin-canvas' || urlScreen === 'profile'
+                    ? urlScreen
+                    : 'admin'
+                setScreen(validAdminScreen)
               }
-            }
+            } else if (!initialScreen) {
+              const saved = localStorage.getItem('pixelworld_active_screen') as Screen
+              const userIsAdmin = result.user.role === 'admin' || isOwnerEmail(result.user.email)
+              const homeScreen = defaultHomeForUser(result.user)
 
-            localStorage.setItem('pixelworld_active_screen', resolved)
-            if (!urlScreen || urlScreen === 'landing' || urlScreen === 'login' || urlScreen === 'signup' || resolved !== urlScreen) {
-              const targetUrl =
-                resolved === 'canvas'
-                  ? '/canvas'
-                  : resolved === 'country'
-                    ? '/cities'
-                    : `/?screen=${resolved}`
-              try {
-                window.history.replaceState({ screen: resolved }, '', targetUrl)
-              } catch {}
+              let resolved: Screen = homeScreen
+              const candidate = urlScreen || saved
+              if (candidate && candidate !== 'landing' && candidate !== 'login' && candidate !== 'signup') {
+                if (candidate.startsWith('admin') && !userIsAdmin) {
+                  resolved = 'dashboard'
+                } else if (
+                  userIsAdmin &&
+                  (candidate === 'dashboard' || candidate === 'expiring' || candidate === 'create-ad' || candidate === 'checkout')
+                ) {
+                  resolved = 'admin'
+                } else {
+                  resolved = candidate
+                }
+              }
+
+              localStorage.setItem('pixelworld_active_screen', resolved)
+              if (!urlScreen || urlScreen === 'landing' || urlScreen === 'login' || urlScreen === 'signup' || resolved !== urlScreen) {
+                const targetUrl =
+                  resolved === 'canvas'
+                    ? '/canvas'
+                    : resolved === 'country'
+                      ? '/cities'
+                      : `/?screen=${resolved}`
+                try {
+                  window.history.replaceState({ screen: resolved }, '', targetUrl)
+                } catch {}
+              }
+              setScreen(resolved)
             }
-            setScreen(resolved)
           }
         } else {
           setCurrentUser(null)
@@ -331,9 +353,31 @@ export default function PixelWorldApp({
   ) => {
     const activeUser = overrideUser !== undefined ? overrideUser : currentUserRef.current
 
+    if (adminHostMode && (nextScreen === 'canvas' || nextScreen === 'country')) {
+      if (typeof window !== 'undefined') {
+        const publicOrigin = window.location.hostname.startsWith('admin.localhost')
+          ? `${window.location.protocol}//${window.location.host.replace(/^admin\./i, '')}`
+          : 'https://pixelword.in'
+        window.location.href = `${publicOrigin}/${nextScreen === 'canvas' ? 'canvas' : 'cities'}`
+      }
+      return
+    }
+
+    if (
+      !adminHostMode &&
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'pixelword.in' || window.location.hostname === 'www.pixelword.in') &&
+      nextScreen.startsWith('admin')
+    ) {
+      window.location.href = 'https://admin.pixelword.in/'
+      return
+    }
+
     let resolvedScreen: Screen = nextScreen
     if (!activeUser) {
-      if (
+      if (adminHostMode) {
+        resolvedScreen = 'login'
+      } else if (
         nextScreen !== 'landing' &&
         nextScreen !== 'country' &&
         nextScreen !== 'canvas' &&
@@ -346,7 +390,17 @@ export default function PixelWorldApp({
       }
     } else {
       const isAdmin = activeUser.role === 'admin' || isOwnerEmail(activeUser.email)
-      if (nextScreen === 'landing' || nextScreen === 'login' || nextScreen === 'signup') {
+      if (adminHostMode) {
+        if (
+          isAdmin &&
+          nextScreen !== 'admin' &&
+          nextScreen !== 'admin-mod' &&
+          nextScreen !== 'admin-canvas' &&
+          nextScreen !== 'profile'
+        ) {
+          resolvedScreen = 'admin'
+        }
+      } else if (nextScreen === 'landing' || nextScreen === 'login' || nextScreen === 'signup') {
         resolvedScreen = defaultHomeForUser(activeUser)
       } else if (isAdmin) {
         if (
@@ -374,8 +428,11 @@ export default function PixelWorldApp({
 
     if (typeof window !== 'undefined') {
       localStorage.setItem('pixelworld_active_screen', resolvedScreen)
-      const targetUrl =
-        resolvedScreen === 'landing'
+      const targetUrl = adminHostMode
+        ? resolvedScreen === 'admin' || resolvedScreen === 'login'
+          ? '/'
+          : `/?screen=${resolvedScreen}`
+        : resolvedScreen === 'landing'
           ? '/'
           : resolvedScreen === 'canvas'
             ? '/canvas'
@@ -416,11 +473,11 @@ export default function PixelWorldApp({
       localStorage.removeItem('pixelworld_active_screen')
       sessionStorage.clear()
       try {
-        window.history.replaceState({ screen: 'landing' }, '', '/')
+        window.history.replaceState({ screen: adminHostMode ? 'login' : 'landing' }, '', '/')
       } catch {}
     }
     setCurrentUser(null)
-    setScreen('landing')
+    setScreen(adminHostMode ? 'login' : 'landing')
   }
 
   const handleCampaignSaved = (campaign: StoredCampaign) => {
@@ -431,6 +488,88 @@ export default function PixelWorldApp({
   const openCampaign = (campaign: StoredCampaign) => {
     setActiveCampaign(campaign)
     nav('create-ad')
+  }
+
+  const userIsAdmin = Boolean(
+    currentUser && (currentUser.role === 'admin' || isOwnerEmail(currentUser.email)),
+  )
+
+  // Dedicated Admin Subdomain Gate (`admin.pixelword.in`)
+  if (adminHostMode) {
+    if (!currentUser) {
+      return (
+        <LoginScreen
+          adminMode
+          initialError={authErrorBanner}
+          onNavigate={nav}
+          onAuthenticated={(user) => {
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('pixelworld_signed_out')
+            }
+            currentUserRef.current = user
+            setCurrentUser(user)
+            const isAdmin = user.role === 'admin' || isOwnerEmail(user.email)
+            nav(isAdmin ? 'admin' : 'login', user, { replace: true })
+          }}
+        />
+      )
+    }
+
+    if (!userIsAdmin) {
+      return (
+        <div className="min-h-screen bg-[#F4F6FB] flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-3xl border border-black/8 bg-white p-8 shadow-xl text-center space-y-4">
+            <div className="text-xs font-['JetBrains_Mono'] font-bold uppercase tracking-wider text-red-600">
+              Admin Access Required
+            </div>
+            <h1 className="font-['Outfit'] font-black text-2xl text-foreground">
+              Restricted to PixelWord Admins
+            </h1>
+            <p className="text-sm text-muted-foreground font-['Inter'] leading-relaxed">
+              You are currently signed in as <strong>{currentUser.email}</strong>, which is a
+              standard advertiser account.
+            </p>
+            <div className="flex flex-col gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={logout}
+                className="w-full py-3 rounded-xl bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white font-['Outfit'] font-bold text-sm cursor-pointer transition-colors"
+              >
+                Sign out &amp; Sign in as Admin
+              </button>
+              <a
+                href="https://pixelword.in/?screen=dashboard"
+                className="w-full py-2.5 rounded-xl border border-black/10 hover:bg-black/5 text-foreground font-['Outfit'] font-semibold text-sm transition-colors"
+              >
+                Open Advertiser Dashboard (pixelword.in)
+              </a>
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <div key={screen} className="w-full">
+        {screen === 'admin-mod' ? (
+          <AdminModeration onNavigate={nav} />
+        ) : screen === 'admin-canvas' ? (
+          <AdminCanvasScreen onNavigate={nav} />
+        ) : screen === 'profile' ? (
+          <UserProfileScreen
+            onNavigate={nav}
+            user={currentUser}
+            onLogout={logout}
+            onUserUpdated={(updatedUser) => {
+              currentUserRef.current = updatedUser
+              setCurrentUser(updatedUser)
+            }}
+          />
+        ) : (
+          <AdminDashboard onNavigate={nav} />
+        )}
+      </div>
+    )
   }
 
   return (

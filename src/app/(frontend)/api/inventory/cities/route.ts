@@ -1,6 +1,7 @@
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { getPayloadClient } from '@/lib/payload'
 import { CITY_SEO_DATA } from '@/lib/seo'
+import { isCampaignExpired, sweepExpiredCampaignsAndSlots } from '@/lib/campaigns/expiry'
 
 const DEFAULT_CITY_SPACES = 30 // Matches generateAvailableGrid(6x5) in /api/inventory/slots
 
@@ -22,6 +23,8 @@ export async function GET(request: Request) {
     const search = (searchParams.get('search') || '').toLowerCase().trim()
 
     const payload = await getPayloadClient()
+    const nowIso = new Date().toISOString()
+    void sweepExpiredCampaignsAndSlots(payload)
 
     const [dbCities, dbSlots, publishedCampaigns, verifiedPayments, analyticsLogs] =
       await Promise.all([
@@ -29,6 +32,7 @@ export async function GET(request: Request) {
           collection: 'cities' as any,
           limit: 50,
           where: { active: { equals: true } },
+          depth: 0,
           overrideAccess: true,
         }),
         payload.find({
@@ -39,14 +43,21 @@ export async function GET(request: Request) {
         }),
         payload.find({
           collection: 'campaigns',
-          where: { _status: { equals: 'published' } },
+          where: {
+            and: [
+              { _status: { equals: 'published' } },
+              { endsAt: { greater_than: nowIso } },
+            ],
+          },
           limit: 200,
+          depth: 0,
           overrideAccess: true,
         }),
         payload.find({
           collection: 'payments' as any,
           where: { status: { equals: 'success' } },
           limit: 300,
+          depth: 0,
           overrideAccess: true,
         }),
         payload.find({
@@ -57,12 +68,23 @@ export async function GET(request: Request) {
               { action: { equals: 'campaign.click' } },
             ],
           },
-          limit: 5000,
+          limit: 2000,
+          depth: 0,
           overrideAccess: true,
         }),
       ])
 
-    const publishedSet = new Set(publishedCampaigns.docs.map((c: any) => String(c.id)))
+    const settledSet = new Set(
+      (verifiedPayments.docs as any[])
+        .filter((p) => (Number(p.amount) || 0) > 0 && p.campaign)
+        .map((p) => String(typeof p.campaign === 'object' ? p.campaign.id : p.campaign)),
+    )
+
+    const publishedSet = new Set(
+      (publishedCampaigns.docs as any[])
+        .filter((c) => !isCampaignExpired(c) && settledSet.has(String(c.id)))
+        .map((c) => String(c.id)),
+    )
 
     // Map campaignId -> normalized city from verified payments & occupied slots
     const campaignCityMap: Record<string, string> = {}

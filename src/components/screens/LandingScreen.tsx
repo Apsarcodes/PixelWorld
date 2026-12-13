@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import type { Screen, AppUser } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn } from '@/components/common/UIComponents'
-import { WorldMap } from '@/components/common/WorldMap'
+import { IndiaMap } from '@/components/common/IndiaMap'
 import { LandingCanvasPreview } from '@/components/common/LandingCanvasPreview'
 import { CITY_SEO_DATA, PIXELWORD_FAQS } from '@/lib/seo'
 import { SIZE_CONFIGS, type SizeCategory } from '@/lib/pricing'
@@ -50,7 +50,7 @@ export function LandingScreen({
 
   const copySupportEmail = () => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText('support@pixelword.in').catch(() => {})
+      navigator.clipboard.writeText('founder@pixelword.in').catch(() => {})
       setCopiedSupport(true)
       setTimeout(() => setCopiedSupport(false), 2000)
     }
@@ -239,7 +239,7 @@ export function LandingScreen({
           </div>
 
           <div className="rounded-3xl border border-black/6 bg-card p-6 shadow-2xl">
-            <WorldMap onCountryClick={() => onNavigate('country')} />
+            <IndiaMap onCitySelect={(slug) => router.push(`/cities/${slug}`)} />
           </div>
 
           {/* Metro cards */}
@@ -609,9 +609,7 @@ export function LandingScreen({
               India&#39;s location-based interactive digital advertising canvas. Browse free, book by the day across 8 metros via direct UPI, and download 18% GST invoices.
             </p>
             <div className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground">
-              Operated by <strong className="text-foreground">Rafim Media</strong>
-              <br />
-              Chennai, Tamil Nadu, India
+              Interactive Ad Network · India
             </div>
           </div>
 
@@ -672,8 +670,8 @@ export function LandingScreen({
             <div className="space-y-2.5 text-xs font-['Inter'] text-muted-foreground">
               <div className="flex items-center gap-2">
                 <Mail size={13} className="text-[#6C5FE6] shrink-0" />
-                <a href="mailto:support@pixelword.in" className="text-foreground font-semibold hover:underline">
-                  support@pixelword.in
+                <a href="mailto:founder@pixelword.in" className="text-foreground font-semibold hover:underline">
+                  founder@pixelword.in
                 </a>
                 <button
                   type="button"
@@ -703,7 +701,7 @@ export function LandingScreen({
           </div>
         </div>
         <div className="max-w-6xl mx-auto mt-10 pt-6 border-t border-black/6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground font-['JetBrains_Mono']">
-          <span>© {new Date().getFullYear()} PixelWord · Rafim Media (pixelword.in)</span>
+          <span>© {new Date().getFullYear()} PixelWord (pixelword.in)</span>
           <span>Direct UPI Settlement · 18% GST Tax Invoicing</span>
         </div>
       </footer>

@@ -1,5 +1,6 @@
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { getPayloadClient } from '@/lib/payload'
+import { isCampaignExpired, sweepExpiredCampaignsAndSlots } from '@/lib/campaigns/expiry'
 import type { CanvasTile } from '@/types/pixelworld'
 
 function normalizeCityKey(raw: string): string {
@@ -41,16 +42,48 @@ function generateAvailableGrid(city: string): CanvasTile[] {
   return slots
 }
 
-function resolveCreativeUrl(creative: unknown): string | undefined {
-  if (!creative || typeof creative !== 'object') return undefined
-  const c = creative as Record<string, any>
-  return c.externalURL || c.url || undefined
+const relationshipId = (val: unknown): string | number | null => {
+  if (typeof val === 'string' || typeof val === 'number') return val
+  if (val && typeof val === 'object' && 'id' in val) {
+    const id = (val as { id?: unknown }).id
+    return typeof id === 'string' || typeof id === 'number' ? id : null
+  }
+  return null
+}
+
+// In-memory short-lived caches to keep public /canvas responses fast
+let cachedCities: { ts: number; map: Record<string, { id: string | number; name: string; slug: string }> } | null = null
+const CITY_CACHE_MS = 10 * 60 * 1000
+
+const analyticsCache = new Map<string, { ts: number; stats: Record<string, { views: number; clicks: number }> }>()
+const ANALYTICS_CACHE_MS = 30 * 1000
+
+async function getCityEntry(payload: any, normalizedCity: string) {
+  const now = Date.now()
+  if (!cachedCities || now - cachedCities.ts > CITY_CACHE_MS) {
+    const res = await payload.find({
+      collection: 'cities' as any,
+      limit: 50,
+      depth: 0,
+      overrideAccess: true,
+    })
+    const map: Record<string, { id: string | number; name: string; slug: string }> = {}
+    for (const c of res.docs as any[]) {
+      const slug = normalizeCityKey(String(c.slug || c.name || ''))
+      const nameKey = normalizeCityKey(String(c.name || ''))
+      const entry = { id: c.id, name: String(c.name), slug }
+      if (slug) map[slug] = entry
+      if (nameKey) map[nameKey] = entry
+    }
+    cachedCities = { ts: now, map }
+  }
+  return cachedCities.map[normalizedCity] || null
 }
 
 export async function GET(request: Request) {
   try {
     const ip = getClientIp(request)
-    const rateLimit = checkRateLimit(`inventory_slots:${ip}`, { limit: 120, windowMs: 60000 })
+    const rateLimit = checkRateLimit(`inventory_slots:${ip}`, { limit: 150, windowMs: 60000 })
     if (!rateLimit.success) {
       return Response.json({ error: 'Too many requests. Please wait a moment.' }, { status: 429 })
     }
@@ -66,130 +99,174 @@ export async function GET(request: Request) {
 
     try {
       const payload = await getPayloadClient()
+      const nowIso = new Date().toISOString()
 
+      // Non-blocking throttled sweep of expired campaigns & expired slot locks
+      void sweepExpiredCampaignsAndSlots(payload)
+
+      const cityEntry = await getCityEntry(payload, normalizedCity)
+
+      // Lightweight depth:0 queries scoped to the active city + currently live unexpired campaigns
       const [dbSlots, liveCampaigns, verifiedPayments] = await Promise.all([
         payload.find({
           collection: 'inventory-slots' as any,
-          limit: 5000,
-          depth: 1,
+          ...(cityEntry
+            ? { where: { city: { equals: cityEntry.id } } }
+            : {}),
+          limit: cityEntry ? 500 : 1000,
+          depth: 0,
           overrideAccess: true,
         }),
         payload.find({
           collection: 'campaigns',
-          where: { _status: { equals: 'published' } },
-          limit: 200,
-          depth: 1,
+          where: {
+            and: [
+              { _status: { equals: 'published' } },
+              { endsAt: { greater_than: nowIso } },
+            ],
+          },
+          limit: 100,
+          depth: 0,
           overrideAccess: true,
         }),
         payload.find({
           collection: 'payments' as any,
           where: { status: { equals: 'success' } },
           limit: 300,
+          depth: 0,
           overrideAccess: true,
         }),
       ])
 
-      const liveCampaignById: Record<string, any> = {}
-      for (const camp of liveCampaigns.docs as any[]) {
-        if (camp?.id !== null && camp?.id !== undefined) {
-          liveCampaignById[String(camp.id)] = camp
-        }
-      }
-
-      // Map campaignId -> city & explicit booked slotId from verified payments
+      // Only campaigns with verified non-zero payment settlement can occupy live canvas slots
+      const settledCampaignIds = new Set<string>()
       const campaignCityMap: Record<string, string> = {}
       const campaignSlotIdMap: Record<string, number> = {}
+
       for (const p of verifiedPayments.docs as any[]) {
-        const cid = p.campaign && typeof p.campaign === 'object' ? p.campaign.id : p.campaign
+        if ((Number(p.amount) || 0) <= 0) continue
+        const cid = relationshipId(p.campaign)
+        if (!cid) continue
+        settledCampaignIds.add(String(cid))
         const pCity = p.metadata?.city
         const pSlotId = Number(p.metadata?.slotId)
-        if (cid && pCity) {
+        if (pCity) {
           campaignCityMap[String(cid)] = normalizeCityKey(String(pCity))
         }
-        if (cid && Number.isFinite(pSlotId) && pSlotId > 0) {
+        if (Number.isFinite(pSlotId) && pSlotId > 0) {
           campaignSlotIdMap[String(cid)] = pSlotId
         }
       }
 
-      // Filter DB inventory slots matching the requested city
-      const cityPrefix = normalizedCity.slice(0, 3).toUpperCase()
-      const citySlots = (dbSlots.docs as any[]).filter((doc) => {
-        const cityObj = doc.city && typeof doc.city === 'object' ? doc.city : null
-        const docSlug = normalizeCityKey(String(cityObj?.slug || ''))
-        const docName = normalizeCityKey(String(cityObj?.name || ''))
-        if (docSlug && (docSlug === normalizedCity || docSlug.includes(normalizedCity))) return true
-        if (docName && (docName === normalizedCity || docName.includes(normalizedCity))) return true
-        if (
-          typeof doc.slotIdentifier === 'string' &&
-          doc.slotIdentifier.toUpperCase().startsWith(`${cityPrefix}-`)
-        ) {
-          return true
-        }
-        return false
-      })
-
-      // Collect tracked campaign IDs for analytics aggregation
-      const campaignStats: Record<string, { views: number; clicks: number }> = {}
-      const allTrackedCampaignIds = new Set<string>()
-      for (const slot of citySlots) {
-        const cid =
-          slot.activeCampaign && typeof slot.activeCampaign === 'object'
-            ? slot.activeCampaign.id
-            : slot.activeCampaign
-        if (cid) allTrackedCampaignIds.add(String(cid))
-      }
+      const livePaidCampaignById: Record<string, any> = {}
       for (const camp of liveCampaigns.docs as any[]) {
-        if (camp?.id !== null && camp?.id !== undefined) {
-          allTrackedCampaignIds.add(String(camp.id))
+        if (
+          camp?.id !== null &&
+          camp?.id !== undefined &&
+          !isCampaignExpired(camp) &&
+          settledCampaignIds.has(String(camp.id))
+        ) {
+          livePaidCampaignById[String(camp.id)] = camp
         }
       }
 
-      if (allTrackedCampaignIds.size > 0) {
+      const cityPrefix = normalizedCity.slice(0, 3).toUpperCase()
+      const citySlots = cityEntry
+        ? (dbSlots.docs as any[])
+        : (dbSlots.docs as any[]).filter(
+            (doc) =>
+              typeof doc.slotIdentifier === 'string' &&
+              doc.slotIdentifier.toUpperCase().startsWith(`${cityPrefix}-`),
+          )
+
+      // Determine which live campaigns appear in this city
+      const relevantCampaigns = new Map<string, any>()
+      for (const slot of citySlots) {
+        const cid = relationshipId(slot.activeCampaign)
+        if (cid && livePaidCampaignById[String(cid)]) {
+          relevantCampaigns.set(String(cid), livePaidCampaignById[String(cid)])
+        }
+      }
+      for (const [cid, camp] of Object.entries(livePaidCampaignById)) {
+        const mappedCity = campaignCityMap[cid]
+        if (mappedCity && (mappedCity === normalizedCity || mappedCity.includes(normalizedCity))) {
+          relevantCampaigns.set(cid, camp)
+        }
+      }
+
+      const mediaIds = Array.from(
+        new Set(
+          Array.from(relevantCampaigns.values())
+            .map((c) => relationshipId(c.creative))
+            .filter((id): id is string | number => id !== null),
+        ),
+      )
+
+      const mediaUrlById: Record<string, string> = {}
+      if (mediaIds.length > 0) {
         try {
-          const analyticsLogs = await payload.find({
-            collection: 'audit-logs' as any,
-            where: {
-              and: [
-                { resourceType: { equals: 'campaign' } },
-                { resourceId: { in: Array.from(allTrackedCampaignIds) } },
-                {
-                  or: [
-                    { action: { equals: 'campaign.impression' } },
-                    { action: { equals: 'campaign.click' } },
-                  ],
-                },
-              ],
-            },
-            limit: 2000,
+          const mediaRes = await payload.find({
+            collection: 'media',
+            where: { id: { in: mediaIds } },
+            limit: mediaIds.length,
+            depth: 0,
             overrideAccess: true,
           })
-
-          for (const log of analyticsLogs.docs as any[]) {
-            const cid = String(log.resourceId)
-            if (!campaignStats[cid]) campaignStats[cid] = { views: 0, clicks: 0 }
-            if (log.action === 'campaign.click') campaignStats[cid].clicks += 1
-            else campaignStats[cid].views += 1
+          for (const m of mediaRes.docs as any[]) {
+            const url = m.externalURL || m.url
+            if (url) mediaUrlById[String(m.id)] = url
           }
-        } catch {
-          // Analytics aggregation failure must not hide live canvas slots
+        } catch {}
+      }
+
+      // Fast cached analytics lookup only for active ads currently in this city
+      let campaignStats: Record<string, { views: number; clicks: number }> = {}
+      const relevantIds = Array.from(relevantCampaigns.keys())
+      if (relevantIds.length > 0) {
+        const cachedAnalytics = analyticsCache.get(normalizedCity)
+        if (cachedAnalytics && Date.now() - cachedAnalytics.ts < ANALYTICS_CACHE_MS) {
+          campaignStats = cachedAnalytics.stats
+        } else {
+          try {
+            const analyticsLogs = await payload.find({
+              collection: 'audit-logs' as any,
+              where: {
+                and: [
+                  { resourceType: { equals: 'campaign' } },
+                  { resourceId: { in: relevantIds } },
+                  {
+                    or: [
+                      { action: { equals: 'campaign.impression' } },
+                      { action: { equals: 'campaign.click' } },
+                    ],
+                  },
+                ],
+              },
+              limit: 1000,
+              depth: 0,
+              overrideAccess: true,
+            })
+
+            for (const log of analyticsLogs.docs as any[]) {
+              const cid = String(log.resourceId)
+              if (!campaignStats[cid]) campaignStats[cid] = { views: 0, clicks: 0 }
+              if (log.action === 'campaign.click') campaignStats[cid].clicks += 1
+              else campaignStats[cid].views += 1
+            }
+            analyticsCache.set(normalizedCity, { ts: Date.now(), stats: campaignStats })
+          } catch {}
         }
       }
 
       if (citySlots.length > 0) {
         tiles = citySlots.map((doc: any, index: number) => {
-          const rawActive = doc.activeCampaign
-          const activeId =
-            rawActive && typeof rawActive === 'object' ? rawActive.id : rawActive
-          const campaign =
-            rawActive && typeof rawActive === 'object'
-              ? liveCampaignById[String(rawActive.id)] || rawActive
-              : activeId
-                ? liveCampaignById[String(activeId)] || null
-                : null
-          const isRealPublishedAd = Boolean(campaign && campaign._status === 'published')
+          const activeId = relationshipId(doc.activeCampaign)
+          const campaign = activeId ? livePaidCampaignById[String(activeId)] : null
+          const isRealPublishedAd = Boolean(campaign)
           const campId = campaign?.id
+          const mediaId = campaign ? relationshipId(campaign.creative) : null
+          const creativeUrl = mediaId ? mediaUrlById[String(mediaId)] : undefined
           const realCounts = campId ? campaignStats[String(campId)] : undefined
-          const creativeUrl = isRealPublishedAd ? resolveCreativeUrl(campaign.creative) : undefined
 
           return {
             id: Number(doc.id) || index + 1,
@@ -218,15 +295,14 @@ export async function GET(request: Request) {
         })
       }
 
-      // Overlay live campaigns matching this city if they were bound to a fallback slot
-      const cityCampaigns = (liveCampaigns.docs as any[]).filter((campaign) => {
+      // Overlay any active paid city campaign not directly bound via slot.activeCampaign
+      const fallbackCityCampaigns = Array.from(relevantCampaigns.values()).filter((campaign) => {
         const mappedCity = campaignCityMap[String(campaign.id)]
-        if (!mappedCity) return false
-        return mappedCity === normalizedCity || mappedCity.includes(normalizedCity)
+        return mappedCity && (mappedCity === normalizedCity || mappedCity.includes(normalizedCity))
       })
 
-      if (cityCampaigns.length > 0) {
-        cityCampaigns.forEach((campaign: any, idx: number) => {
+      if (fallbackCityCampaigns.length > 0) {
+        fallbackCityCampaigns.forEach((campaign: any, idx: number) => {
           const alreadyPlaced = tiles.some((t) => String(t.campaignId) === String(campaign.id))
           if (!alreadyPlaced) {
             const bookedSlotId = campaignSlotIdMap[String(campaign.id)]
@@ -237,6 +313,7 @@ export async function GET(request: Request) {
             const placeIdx = targetIdx >= 0 ? targetIdx : idx
             if (tiles[placeIdx]) {
               const counts = campaignStats[String(campaign.id)] || { views: 0, clicks: 0 }
+              const mediaId = relationshipId(campaign.creative)
               tiles[placeIdx] = {
                 ...tiles[placeIdx],
                 campaignId: campaign.id,
@@ -244,7 +321,7 @@ export async function GET(request: Request) {
                 brand: campaign.brandName || campaign.name,
                 adTitle: campaign.headline || campaign.name,
                 tagline: campaign.description || campaign.callToAction,
-                creativeUrl: resolveCreativeUrl(campaign.creative),
+                creativeUrl: mediaId ? mediaUrlById[String(mediaId)] : undefined,
                 color: '#6C5FE6',
                 textColor: '#fff',
                 emoji: '🚀',

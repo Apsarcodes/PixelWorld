@@ -10,16 +10,26 @@ type LoginView = 'login' | 'forgot' | 'otp' | 'reset' | 'reset-success'
 export function LoginScreen({
   onNavigate,
   onAuthenticated,
+  adminMode = false,
+  initialError = '',
 }: {
   onNavigate: (s: Screen) => void
   onAuthenticated: (user: AppUser) => void
+  adminMode?: boolean
+  initialError?: string
 }) {
   const [view, setView] = useState<LoginView>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPw, setShowPw] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(initialError)
+
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError)
+    }
+  }, [initialError])
   // forgot / OTP / reset state
   const [forgotEmail, setForgotEmail] = useState('')
   const [resetToken, setResetToken] = useState('')
@@ -50,7 +60,8 @@ export function LoginScreen({
     setError('')
     setLoading(true)
     try {
-      const response = await fetch('/api/app-auth/login', {
+      const loginEndpoint = adminMode ? '/api/admin/auth/login' : '/api/app-auth/login'
+      const response = await fetch(loginEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
@@ -171,19 +182,33 @@ export function LoginScreen({
     <AuthPanel
       gradient="bg-gradient-to-br from-[#6C5FE6] via-[#5548CC] to-[#3D2FAA]"
       title={
-        <>
-          The world's first
-          <br />
-          pixel-perfect ad
-          <br />
-          marketplace.
-        </>
+        adminMode ? (
+          <>
+            PixelWord
+            <br />
+            Admin Control
+            <br />
+            Portal.
+          </>
+        ) : (
+          <>
+            The world's first
+            <br />
+            pixel-perfect ad
+            <br />
+            marketplace.
+          </>
+        )
       }
-      subtitle="Reach millions across cities, neighbourhoods, and digital canvases. Every pixel tells your story."
+      subtitle={
+        adminMode
+          ? 'Restricted operations dashboard for moderation, canvas inventory, settlements, and audit logs.'
+          : 'Reach audiences across cities, neighbourhoods, and digital canvases. Every pixel tells your story.'
+      }
       stats={[
-        ['12K+', 'Advertisers'],
-        ['180+', 'Cities'],
-        ['₹2.4Cr', 'Ad spend/mo'],
+        ['8 Metros', 'Indian Cities'],
+        ['From ₹50', 'Daily Pricing'],
+        ['Direct UPI', 'GST Invoices'],
       ]}
     />
   )
@@ -195,22 +220,33 @@ export function LoginScreen({
         {leftPanel}
         <div className="flex-1 flex flex-col items-center justify-center px-8 py-12 overflow-y-auto">
           <div className="w-full max-w-md">
-            <button
-              type="button"
-              onClick={() => onNavigate('landing')}
-              className="flex items-center gap-2 text-muted-foreground hover:text-foreground text-sm font-['Outfit'] font-semibold mb-6 transition-colors cursor-pointer"
-            >
-              <ArrowLeft size={16} /> Back to Home
-            </button>
+            {adminMode ? (
+              <a
+                href="https://pixelword.in"
+                className="inline-flex items-center gap-2 text-muted-foreground hover:text-foreground text-sm font-['Outfit'] font-semibold mb-6 transition-colors"
+              >
+                <ArrowLeft size={16} /> Back to pixelword.in
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate('landing')}
+                className="flex items-center gap-2 text-muted-foreground hover:text-foreground text-sm font-['Outfit'] font-semibold mb-6 transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={16} /> Back to Home
+              </button>
+            )}
             <div className="lg:hidden mb-8">
               <PwLogo size="sm" />
             </div>
             <div className="mb-8">
               <h1 className="font-['Outfit'] font-black text-3xl text-foreground mb-1">
-                Welcome back
+                {adminMode ? 'Admin Sign In' : 'Welcome back'}
               </h1>
               <p className="text-muted-foreground font-['Inter'] text-sm">
-                Sign in to your PixelWord account
+                {adminMode
+                  ? 'Sign in with an authorized PixelWord Admin account'
+                  : 'Sign in to your PixelWord account'}
               </p>
             </div>
 
@@ -292,15 +328,17 @@ export function LoginScreen({
               )}
             </PrimaryBtn>
 
-            <p className="text-center text-sm text-muted-foreground font-['Inter'] mt-6">
-              Don't have an account?{' '}
-              <button
-                onClick={() => onNavigate('signup')}
-                className="text-[#6C5FE6] font-['Outfit'] font-semibold hover:underline"
-              >
-                Create account
-              </button>
-            </p>
+            {!adminMode && (
+              <p className="text-center text-sm text-muted-foreground font-['Inter'] mt-6">
+                Don't have an account?{' '}
+                <button
+                  onClick={() => onNavigate('signup')}
+                  className="text-[#6C5FE6] font-['Outfit'] font-semibold hover:underline"
+                >
+                  Create account
+                </button>
+              </p>
+            )}
           </div>
         </div>
       </div>

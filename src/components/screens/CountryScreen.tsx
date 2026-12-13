@@ -100,7 +100,7 @@ export function CountryScreen({
             onClick={() => onNavigate('landing')}
             className="hover:text-foreground transition-colors cursor-pointer"
           >
-            World
+            Home
           </button>
           <ChevronRight size={14} />
           <span className="text-foreground font-semibold">India</span>
@@ -123,7 +123,7 @@ export function CountryScreen({
               onClick={() => onNavigate('landing')}
               className="flex items-center gap-2 text-muted-foreground hover:text-foreground mb-4 text-sm font-['Outfit']"
             >
-              <ArrowLeft size={16} /> Back to World Map
+              <ArrowLeft size={16} /> Back to India Overview
             </button>
             <div className="flex items-center gap-4">
               <div className="text-5xl">🇮🇳</div>
