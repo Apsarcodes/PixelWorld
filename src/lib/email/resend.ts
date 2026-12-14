@@ -11,12 +11,20 @@
  * when custom domain DNS verification is still in progress.
  */
 
+import { generateGstInvoicePdfBuffer } from '@/lib/pdf/invoice-generator'
+
+interface EmailAttachment {
+  filename: string
+  content: string
+}
+
 interface SendEmailParams {
   to: string | string[]
   subject: string
   html: string
   from?: string
   replyTo?: string
+  attachments?: EmailAttachment[]
 }
 
 const SENDERS = {
@@ -107,6 +115,7 @@ export async function sendEmail({
   html,
   from,
   replyTo,
+  attachments,
 }: SendEmailParams): Promise<{ success: boolean; id?: string; error?: string }> {
   const apiKey = process.env.RESEND_API_KEY
 
@@ -117,6 +126,8 @@ export async function sendEmail({
 
   const sender = process.env.RESEND_FROM_EMAIL || from || SENDERS.notifications
   const resolvedReplyTo = replyTo || 'founder@pixelword.in'
+  const attachmentPayload =
+    attachments && attachments.length > 0 ? { attachments } : {}
 
   try {
     const res = await fetch('https://api.resend.com/emails', {
@@ -131,6 +142,7 @@ export async function sendEmail({
         subject,
         html,
         reply_to: resolvedReplyTo,
+        ...attachmentPayload,
       }),
     })
 
@@ -157,6 +169,7 @@ export async function sendEmail({
               subject,
               html,
               reply_to: resolvedReplyTo,
+              ...attachmentPayload,
             }),
           })
           const fallbackData = await fallbackRes.json()
@@ -239,7 +252,7 @@ export async function sendLoginAlertEmail(params: {
         If this was you, no action is needed. If you didn’t recognize this sign-in, please reset your password immediately or email <strong>founder@pixelword.in</strong>.
       </p>`,
     ctaLabel: 'Open My Dashboard →',
-    ctaUrl: `${siteUrl}/?screen=dashboard`,
+    ctaUrl: `${siteUrl}/dashboard`,
     recipientEmail: params.to,
     supportEmail: 'founder@pixelword.in',
   })
@@ -303,7 +316,7 @@ export async function sendPasswordChangedEmail(params: { to: string; firstName?:
         If you did not authorize this change, please contact <strong>founder@pixelword.in</strong> immediately.
       </p>`,
     ctaLabel: 'Sign In to Account',
-    ctaUrl: `${siteUrl}/?screen=login`,
+    ctaUrl: `${siteUrl}/login`,
     recipientEmail: params.to,
     supportEmail: 'founder@pixelword.in',
   })
@@ -324,8 +337,10 @@ export async function sendOrderConfirmationEmail(params: {
   to: string
   customerName: string
   invoiceNumber: string
+  orderId?: string
   campaignName: string
   city: string
+  dimensions?: string
   slotName?: string
   days: number
   subtotal: number
@@ -348,17 +363,58 @@ export async function sendOrderConfirmationEmail(params: {
   rows.push(['GST (18% Govt. Tax)', `₹${params.gstAmount.toLocaleString('en-IN')}`])
   rows.push(['Total Paid (Inc. Taxes)', `₹${params.totalAmount.toLocaleString('en-IN')}`])
 
+  let attachments: EmailAttachment[] | undefined
+  try {
+    const issueDate =
+      new Date().toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Kolkata',
+      }) + ' IST'
+
+    const pdfBytes = await generateGstInvoicePdfBuffer({
+      invoiceNumber: params.invoiceNumber,
+      orderId: params.orderId,
+      issueDate,
+      status: 'PAID',
+      customerName: params.customerName || 'Advertiser',
+      customerEmail: params.to,
+      customerGstin: params.gstin,
+      campaignName: params.campaignName,
+      city: params.city,
+      dimensions: params.dimensions,
+      durationDays: params.days,
+      utr: params.utr,
+      subtotalNumeric: params.subtotal,
+      gstNumeric: params.gstAmount,
+      totalNumeric: params.totalAmount,
+    })
+
+    const safeFile = `${params.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`
+    attachments = [
+      {
+        filename: safeFile,
+        content: Buffer.from(pdfBytes).toString('base64'),
+      },
+    ]
+  } catch (pdfErr) {
+    console.error('[Invoice PDF Attachment Generation Error]', pdfErr)
+  }
+
   const html = wrapEmailLayout({
     badge: 'Tax Invoice • Paid & Confirmed',
     heading: 'Payment Confirmed & Ad Live!',
-    subheading: `Official GST Receipt ${params.invoiceNumber}`,
+    subheading: `Official GST Invoice ${params.invoiceNumber}`,
     accentGradient: 'linear-gradient(135deg, #6C5FE6, #00A882)',
     bodyHtml: `
       <p style="font-size: 14px; color: #334155; line-height: 1.6; margin-top: 0;">
         Hi <strong>${esc(params.customerName)}</strong>,
       </p>
       <p style="font-size: 14px; color: #475569; line-height: 1.6;">
-        Your payment has been verified and your ad space is now <strong>LIVE</strong> on the <strong>${esc(params.city)}</strong> canvas. You can also download a printable A4 GST Tax Invoice PDF anytime from your Dashboard.
+        Your payment has been verified and your ad space is now <strong>LIVE</strong> on the <strong>${esc(params.city)}</strong> canvas. Your official <strong>18% GST Tax Invoice PDF</strong> is attached to this email and is also available anytime inside each campaign on your Dashboard.
       </p>
       ${detailsTable(rows)}`,
     ctaLabel: 'View Live on Canvas →',
@@ -373,6 +429,7 @@ export async function sendOrderConfirmationEmail(params: {
     html,
     from: SENDERS.billing,
     replyTo: 'founder@pixelword.in',
+    attachments,
   })
 }
 
@@ -410,7 +467,7 @@ export async function sendPaymentRejectedEmail(params: {
         If your account was debited, reply to this email with your Razorpay receipt or email <strong>founder@pixelword.in</strong> for immediate review.
       </p>`,
     ctaLabel: 'Review Booking in Dashboard',
-    ctaUrl: `${siteUrl}/?screen=dashboard`,
+    ctaUrl: `${siteUrl}/dashboard`,
     recipientEmail: params.to,
     supportEmail: 'founder@pixelword.in',
   })
@@ -453,7 +510,7 @@ export async function sendPaymentRefundedEmail(params: {
         ['Reason', params.reason],
       ])}`,
     ctaLabel: 'Open Billing History',
-    ctaUrl: `${siteUrl}/?screen=dashboard`,
+    ctaUrl: `${siteUrl}/dashboard`,
     recipientEmail: params.to,
     supportEmail: 'founder@pixelword.in',
   })
@@ -513,7 +570,7 @@ export async function sendCampaignModerationEmail(params: {
         ...(params.reason ? [['Reviewer Note', params.reason] as [string, string]] : []),
       ])}`,
     ctaLabel: isApproved ? 'View on Live Canvas →' : 'Open Dashboard →',
-    ctaUrl: isApproved ? `${siteUrl}/canvas` : `${siteUrl}/?screen=dashboard`,
+    ctaUrl: isApproved ? `${siteUrl}/canvas` : `${siteUrl}/dashboard`,
     recipientEmail: params.to,
     supportEmail: 'founder@pixelword.in',
   })
@@ -556,7 +613,7 @@ export async function sendCampaignDeletedEmail(params: {
         ['Removed At (IST)', when],
       ])}`,
     ctaLabel: 'Open Advertiser Dashboard',
-    ctaUrl: `${siteUrl}/?screen=dashboard`,
+    ctaUrl: `${siteUrl}/dashboard`,
     recipientEmail: params.to,
     supportEmail: 'founder@pixelword.in',
   })
@@ -614,7 +671,7 @@ export async function sendCampaignExpiryEmail(params: {
         ['Status', params.expired ? 'Expired' : 'Expiring Soon'],
       ])}`,
     ctaLabel: 'Renew Campaign Now →',
-    ctaUrl: `${siteUrl}/?screen=expiring`,
+    ctaUrl: `${siteUrl}/expiring`,
     recipientEmail: params.to,
     supportEmail: 'founder@pixelword.in',
   })

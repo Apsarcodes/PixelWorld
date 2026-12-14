@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Download,
   Loader2,
   Printer,
   QrCode,
@@ -18,7 +19,7 @@ import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UICompo
 import { CreativeImage } from '@/components/common/CreativeImage'
 import { previewAuthorizationHeaders, savePreviewSession } from '@/lib/session'
 import { calculateDynamicPrice, validateIndianGstin } from '@/lib/pricing'
-import { printGstInvoicePdf } from '@/lib/invoice-pdf'
+import { downloadGstInvoicePdf, printGstInvoicePdf } from '@/lib/invoice-pdf'
 
 declare global {
   interface Window {
@@ -76,6 +77,7 @@ export function CheckoutScreen({
   const [paymentSuccess, setPaymentSuccess] = useState(false)
   const [paymentRef, setPaymentRef] = useState('')
   const [showTaxInvoice, setShowTaxInvoice] = useState(false)
+  const [downloadingPdf, setDownloadingPdf] = useState(false)
   const [isConfirming, setIsConfirming] = useState(false)
 
   // Delayed Sign-Up / Sign-In state right inside Checkout for guests
@@ -431,7 +433,7 @@ export function CheckoutScreen({
 
         {showTaxInvoice && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
-            <div className="bg-white border border-black/10 rounded-3xl max-w-lg w-full p-7 shadow-2xl space-y-5 relative">
+            <div className="bg-white border border-black/10 rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl space-y-5 relative max-h-[92vh] overflow-y-auto">
               <button
                 type="button"
                 onClick={() => setShowTaxInvoice(false)}
@@ -439,61 +441,151 @@ export function CheckoutScreen({
               >
                 <X size={18} />
               </button>
-              <div className="flex items-start justify-between border-b border-black/8 pb-4">
-                <div>
-                  <PwLogo size="sm" />
-                  <div className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground mt-2">
-                    PixelWord · pixelword.in
+
+              <div className="flex items-start justify-between pr-6">
+                <PwLogo size="sm" />
+                <div className="text-right text-[11px] font-['Inter'] text-muted-foreground leading-snug">
+                  <div className="font-['Outfit'] font-bold text-[#1C1C24] text-xs">PixelWord</div>
+                  <div>India · https://pixelword.in</div>
+                  <div>founder@pixelword.in</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-5 rounded-xl overflow-hidden shadow-xs">
+                <div className="sm:col-span-3 bg-[#6C5FE6] text-white px-5 py-4 flex flex-col justify-center">
+                  <div className="font-['Outfit'] font-black text-base sm:text-lg tracking-tight">
+                    INVOICE #{paymentDetails?.invoiceNumber || paymentDetails?.orderId || 'PAID'}
+                  </div>
+                  <div className="text-[10px] font-['JetBrains_Mono'] uppercase tracking-wider text-white/80 mt-0.5">
+                    18% GST Tax Invoice · SAC 998361
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-xs font-['Outfit'] font-bold text-[#00A882] uppercase">TAX INVOICE (PAID)</div>
-                  <div className="text-xs font-['JetBrains_Mono'] text-foreground mt-0.5">
-                    {paymentDetails?.orderId}
+                <div className="sm:col-span-2 bg-[#1C1C24] text-white px-4 py-3.5 text-[11px] flex flex-col justify-center gap-1">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-300">Order</span>
+                    <span className="font-['JetBrains_Mono'] font-bold truncate">{paymentDetails?.orderId}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-300">Date</span>
+                    <span className="font-['JetBrains_Mono'] font-bold">{new Date().toLocaleDateString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-300">Status</span>
+                    <span className="font-['Outfit'] font-extrabold text-[#34D399]">PAID</span>
                   </div>
                 </div>
               </div>
-              <div className="space-y-2 text-xs font-['Inter']">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Billed To:</span>
-                  <span className="font-semibold text-foreground">{user?.email || 'Advertiser'}</span>
-                </div>
-                {gstin && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Buyer GSTIN (ITC):</span>
-                    <span className="font-['JetBrains_Mono'] font-bold text-foreground">{gstin.toUpperCase()}</span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-['Inter']">
+                <div className="border-l-2 border-[#6C5FE6] pl-3 space-y-0.5">
+                  <div className="text-[10px] font-['JetBrains_Mono'] uppercase font-bold text-muted-foreground">Billed To</div>
+                  <div className="font-['Outfit'] font-bold text-foreground">
+                    {user?.company || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || 'Advertiser'}
                   </div>
-                )}
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Service (SAC 998361):</span>
-                  <span className="font-semibold text-foreground">{campaign?.name || 'Digital Ad Placement'}</span>
+                  <div className="text-muted-foreground">{user?.email || 'Advertiser'}</div>
+                  {gstin && (
+                    <div className="font-['JetBrains_Mono'] font-bold text-foreground">
+                      GSTIN: {gstin.toUpperCase()}
+                    </div>
+                  )}
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">City &amp; Duration:</span>
-                  <span className="font-semibold text-foreground">{pricing.city} · {pricing.durationDays} Days</span>
-                </div>
-                {paymentRef && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Payment / UTR Ref:</span>
-                    <span className="font-['JetBrains_Mono'] font-semibold text-foreground">{paymentRef}</span>
-                  </div>
-                )}
-                <div className="border-t border-black/8 pt-2 mt-2 flex justify-between">
-                  <span className="text-muted-foreground">Base Amount:</span>
-                  <span className="font-['JetBrains_Mono'] text-foreground">₹{(paymentDetails?.subtotal ?? pricing.subtotal).toLocaleString('en-IN')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">GST (18%):</span>
-                  <span className="font-['JetBrains_Mono'] text-foreground">₹{(paymentDetails?.gstAmount ?? pricing.gstAmount).toLocaleString('en-IN')}</span>
-                </div>
-                <div className="border-t border-black/8 pt-2 flex justify-between text-sm font-['Outfit'] font-black text-[#6C5FE6]">
-                  <span>Total Paid:</span>
-                  <span>₹{(paymentDetails?.amount ?? pricing.totalAmount).toLocaleString('en-IN')}</span>
+                <div className="border-l-2 border-slate-200 pl-3 space-y-1">
+                  <div className="text-[10px] font-['JetBrains_Mono'] uppercase font-bold text-muted-foreground">Payment &amp; Placement</div>
+                  <div className="font-semibold text-foreground">{pricing.city} · {pricing.durationDays} Days</div>
+                  <div className="text-muted-foreground">Razorpay Checkout</div>
+                  {paymentRef && (
+                    <div className="font-['JetBrains_Mono'] text-[11px] font-semibold text-[#6C5FE6]">
+                      Ref: {paymentRef}
+                    </div>
+                  )}
                 </div>
               </div>
-              <div className="flex gap-3 pt-2">
+
+              <div className="rounded-xl overflow-hidden border border-black/8">
+                <div className="grid grid-cols-12 bg-[#1C1C24] text-white text-[11px] font-['Outfit'] font-bold px-4 py-2.5">
+                  <div className="col-span-6">Items</div>
+                  <div className="col-span-3">Duration</div>
+                  <div className="col-span-3 text-right">Subtotal</div>
+                </div>
+                <div className="grid grid-cols-12 bg-[#F4F6FB] px-4 py-3 text-xs items-start border-b border-black/5">
+                  <div className="col-span-6 pr-2">
+                    <div className="font-['Outfit'] font-bold text-foreground">{campaign?.name || 'Digital Ad Placement'}</div>
+                    <div className="text-[11px] text-muted-foreground">{pricing.city} · {pricing.dimensions} · SAC 998361</div>
+                  </div>
+                  <div className="col-span-3 font-['JetBrains_Mono'] text-foreground">{pricing.durationDays} Days</div>
+                  <div className="col-span-3 text-right font-['JetBrains_Mono'] font-semibold text-foreground">
+                    ₹{(paymentDetails?.subtotal ?? pricing.subtotal).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div className="grid grid-cols-12 bg-white px-4 py-2.5 text-xs items-center">
+                  <div className="col-span-6 font-semibold text-foreground">GST (18% Govt. Tax)</div>
+                  <div className="col-span-3 font-['JetBrains_Mono'] text-muted-foreground">18%</div>
+                  <div className="col-span-3 text-right font-['JetBrains_Mono'] font-semibold text-foreground">
+                    ₹{(paymentDetails?.gstAmount ?? pricing.gstAmount).toLocaleString('en-IN')}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <div className="w-60 space-y-1 text-xs">
+                  <div className="flex justify-between px-3 py-1.5 bg-[#F4F6FB] rounded">
+                    <span className="text-muted-foreground">Taxable Subtotal</span>
+                    <span className="font-['JetBrains_Mono'] font-semibold">₹{(paymentDetails?.subtotal ?? pricing.subtotal).toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between px-3 py-1.5">
+                    <span className="text-muted-foreground">GST (18%)</span>
+                    <span className="font-['JetBrains_Mono'] font-semibold">₹{(paymentDetails?.gstAmount ?? pricing.gstAmount).toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2 bg-[#EDF0F8] border-l-3 border-[#6C5FE6] font-['Outfit'] font-black text-sm text-[#6C5FE6]">
+                    <span className="text-[#1C1C24]">Grand Total</span>
+                    <span>₹{(paymentDetails?.amount ?? pricing.totalAmount).toLocaleString('en-IN')}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
                 <PrimaryBtn
                   className="flex-1 justify-center"
+                  disabled={downloadingPdf}
+                  onClick={async () => {
+                    setDownloadingPdf(true)
+                    try {
+                      await downloadGstInvoicePdf({
+                        invoiceNumber: paymentDetails?.invoiceNumber,
+                        paymentId: paymentDetails?.paymentId,
+                        campaignId: campaign?.id && campaign.id !== 'guest-draft' ? campaign.id : undefined,
+                        fallbackInvoice: {
+                          invoiceNumber: paymentDetails?.invoiceNumber || paymentDetails?.orderId || 'INV-PIXELWORD',
+                          orderId: paymentDetails?.orderId,
+                          issueDate: new Date().toLocaleDateString('en-IN'),
+                          status: 'PAID',
+                          customerName:
+                            user?.company ||
+                            `${user?.firstName || ''} ${user?.lastName || ''}`.trim() ||
+                            'Advertiser',
+                          customerEmail: user?.email || 'customer@pixelword.in',
+                          customerGstin: gstin ? gstin.toUpperCase() : undefined,
+                          campaignName: campaign?.name || campaign?.brandName || 'Digital Ad Placement',
+                          city: pricing.city,
+                          dimensions: pricing.dimensions,
+                          durationDays: pricing.durationDays,
+                          utr: paymentRef || paymentDetails?.paymentId || undefined,
+                          subtotalDisplay: `₹${(paymentDetails?.subtotal ?? pricing.subtotal).toLocaleString('en-IN')}`,
+                          gstDisplay: `₹${(paymentDetails?.gstAmount ?? pricing.gstAmount).toLocaleString('en-IN')}`,
+                          totalDisplay: `₹${(paymentDetails?.amount ?? pricing.totalAmount).toLocaleString('en-IN')}`,
+                          totalNumeric: paymentDetails?.amount ?? pricing.totalAmount,
+                        },
+                      })
+                    } finally {
+                      setDownloadingPdf(false)
+                    }
+                  }}
+                >
+                  {downloadingPdf ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+                  Download Invoice PDF
+                </PrimaryBtn>
+                <GhostBtn
+                  className="justify-center"
                   onClick={() =>
                     printGstInvoicePdf({
                       invoiceNumber: paymentDetails?.invoiceNumber || paymentDetails?.orderId || 'INV-PIXELWORD',
@@ -518,8 +610,8 @@ export function CheckoutScreen({
                     })
                   }
                 >
-                  <Printer size={15} /> Download / Print Clean A4 PDF
-                </PrimaryBtn>
+                  <Printer size={15} /> Print
+                </GhostBtn>
               </div>
             </div>
           </div>

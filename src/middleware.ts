@@ -1,5 +1,21 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
+const SCREEN_TO_PATH: Record<string, string> = {
+  landing: '/',
+  country: '/cities',
+  canvas: '/canvas',
+  'create-ad': '/create-ad',
+  checkout: '/checkout',
+  dashboard: '/dashboard',
+  expiring: '/expiring',
+  login: '/login',
+  signup: '/signup',
+  profile: '/profile',
+  admin: '/admin-portal',
+  'admin-canvas': '/admin-canvas',
+  'admin-mod': '/admin-mod',
+}
+
 export function middleware(request: NextRequest) {
   const rawHost =
     request.headers.get('x-forwarded-host') || request.headers.get('host') || ''
@@ -7,16 +23,39 @@ export function middleware(request: NextRequest) {
   const { pathname, search, searchParams } = request.nextUrl
 
   const isAdminHost = hostname.startsWith('admin.')
+  const isPayloadCmsAdmin = pathname === '/admin' || pathname.startsWith('/admin/')
+
   if (!isAdminHost) {
-    // Keep public user domain cleanly separated from admin routes in production
     const isPublicProdHost = hostname === 'pixelword.in' || hostname === 'www.pixelword.in'
     const requestedScreen = searchParams.get('screen') || ''
+
     if (
       isPublicProdHost &&
-      (pathname === '/admin-portal' || requestedScreen.startsWith('admin'))
+      (pathname === '/admin-portal' ||
+        pathname === '/admin-canvas' ||
+        pathname === '/admin-mod' ||
+        pathname === '/admin-profile' ||
+        requestedScreen.startsWith('admin'))
     ) {
-      return NextResponse.redirect('https://admin.pixelword.in/', 302)
+      const adminSubPath =
+        requestedScreen === 'admin-canvas' || pathname === '/admin-canvas'
+          ? '/admin-canvas'
+          : requestedScreen === 'admin-mod' || pathname === '/admin-mod'
+            ? '/admin-mod'
+            : pathname === '/admin-profile'
+              ? '/profile'
+              : '/'
+      return NextResponse.redirect(`https://admin.pixelword.in${adminSubPath}`, 302)
     }
+
+    // Redirect legacy ?screen=... URLs to clean path URLs
+    if (requestedScreen && SCREEN_TO_PATH[requestedScreen]) {
+      const cleanUrl = request.nextUrl.clone()
+      cleanUrl.pathname = SCREEN_TO_PATH[requestedScreen]
+      cleanUrl.searchParams.delete('screen')
+      return NextResponse.redirect(cleanUrl, 302)
+    }
+
     return NextResponse.next()
   }
 
@@ -28,10 +67,10 @@ export function middleware(request: NextRequest) {
     )
   }
 
-  // Always allow API routes, Payload CMS admin, Next internals, and static assets on the admin subdomain
+  // Always allow API routes, Payload CMS admin (/admin or /admin/*), Next internals, and static assets
   if (
     pathname.startsWith('/api') ||
-    (pathname.startsWith('/admin') && pathname !== '/admin-portal') ||
+    isPayloadCmsAdmin ||
     pathname.startsWith('/_next') ||
     pathname === '/favicon.ico' ||
     pathname === '/icon.png' ||
@@ -44,7 +83,23 @@ export function middleware(request: NextRequest) {
     return res
   }
 
-  // Serve dedicated Admin Portal at / (and /login, /signup, /admin-portal) on admin subdomain — never advertiser signup
+  // Redirect legacy ?screen=... URLs on admin subdomain to clean paths
+  const requestedScreen = searchParams.get('screen') || ''
+  if (requestedScreen) {
+    const cleanUrl = request.nextUrl.clone()
+    cleanUrl.searchParams.delete('screen')
+    cleanUrl.pathname =
+      requestedScreen === 'admin-canvas'
+        ? '/admin-canvas'
+        : requestedScreen === 'admin-mod'
+          ? '/admin-mod'
+          : requestedScreen === 'profile'
+            ? '/profile'
+            : '/'
+    return NextResponse.redirect(cleanUrl, 302)
+  }
+
+  // Serve dedicated Admin Portal at / (and /login, /signup, /admin-portal)
   if (
     pathname === '/' ||
     pathname === '/login' ||
@@ -53,6 +108,22 @@ export function middleware(request: NextRequest) {
   ) {
     const rewriteUrl = request.nextUrl.clone()
     rewriteUrl.pathname = '/admin-portal'
+    rewriteUrl.search = search
+    const res = NextResponse.rewrite(rewriteUrl)
+    res.headers.set('X-Robots-Tag', 'noindex, nofollow')
+    return res
+  }
+
+  // Serve dedicated clean sub-routes on admin subdomain
+  if (pathname === '/admin-canvas' || pathname === '/admin-mod') {
+    const res = NextResponse.next()
+    res.headers.set('X-Robots-Tag', 'noindex, nofollow')
+    return res
+  }
+
+  if (pathname === '/profile' || pathname === '/admin-profile') {
+    const rewriteUrl = request.nextUrl.clone()
+    rewriteUrl.pathname = '/admin-profile'
     rewriteUrl.search = search
     const res = NextResponse.rewrite(rewriteUrl)
     res.headers.set('X-Robots-Tag', 'noindex, nofollow')

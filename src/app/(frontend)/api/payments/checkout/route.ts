@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     if (!gstinCheck.valid) {
       return Response.json({ error: gstinCheck.error }, { status: 400 })
     }
-    const returnUrl = (typeof body.returnUrl === 'string' && body.returnUrl) || `${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/?screen=dashboard`
+    const returnUrl = (typeof body.returnUrl === 'string' && body.returnUrl) || `${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/dashboard`
 
     const payload = await getPayloadClient()
     let organizationId: string | number

@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import { isOwnerEmail } from '@/constants/auth'
 import { previewAuthorizationHeaders } from '@/lib/session'
-import { printGstInvoicePdf } from '@/lib/invoice-pdf'
+import { downloadGstInvoicePdf, printGstInvoicePdf } from '@/lib/invoice-pdf'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -19,6 +19,7 @@ import {
   Globe,
   HelpCircle,
   LayoutDashboard,
+  Loader2,
   LogOut,
   MapPin,
   Megaphone,
@@ -137,6 +138,8 @@ export function DashboardScreen({
   const [invoices, setInvoices] = useState<
     Array<{
       id: string
+      campaignId?: string
+      paymentId?: string
       campaign: string
       date: string
       subtotal: string
@@ -154,6 +157,8 @@ export function DashboardScreen({
   >([])
   const [selectedInvoice, setSelectedInvoice] = useState<{
     id: string
+    campaignId?: string
+    paymentId?: string
     campaign: string
     date: string
     subtotal: string
@@ -168,6 +173,7 @@ export function DashboardScreen({
     durationDays?: number
     dimensions?: string
   } | null>(null)
+  const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null)
   const [isRefreshingAnalytics, setIsRefreshingAnalytics] = useState(false)
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('')
 
@@ -238,6 +244,59 @@ export function DashboardScreen({
   const draftCount = campaigns.filter((c) => c.status === 'draft').length
   const totalImpressions = analyticsTotals.impressions
   const totalClicks = analyticsTotals.clicks
+
+  const findInvoiceForCampaign = (c: StoredCampaign) => {
+    return (
+      invoices.find((inv) => inv.campaignId && String(inv.campaignId) === String(c.id)) ||
+      invoices.find(
+        (inv) =>
+          c.name &&
+          inv.campaign &&
+          inv.campaign.trim().toLowerCase() === c.name.trim().toLowerCase(),
+      ) ||
+      null
+    )
+  }
+
+  const handleDownloadInvoicePdf = async (opts: {
+    key: string
+    invoice?: (typeof invoices)[number] | null
+    campaign?: StoredCampaign
+  }) => {
+    setDownloadingPdfKey(opts.key)
+    try {
+      const inv = opts.invoice
+      const camp = opts.campaign
+      await downloadGstInvoicePdf({
+        invoiceNumber: inv?.id,
+        campaignId: inv?.campaignId || camp?.id,
+        paymentId: inv?.paymentId,
+        fallbackInvoice: inv
+          ? {
+              invoiceNumber: inv.id,
+              orderId: inv.orderId,
+              issueDate: inv.date,
+              status: inv.status,
+              customerName:
+                company || `${firstName} ${lastName}`.trim() || user?.email || 'Advertiser',
+              customerEmail: user?.email || '',
+              customerGstin: inv.gstin || undefined,
+              campaignName: inv.campaign,
+              city: inv.city || undefined,
+              dimensions: inv.dimensions || undefined,
+              durationDays: inv.durationDays,
+              utr: inv.utr || undefined,
+              subtotalDisplay: inv.subtotal,
+              gstDisplay: inv.gst,
+              totalDisplay: inv.amount,
+              totalNumeric: inv.totalNumeric,
+            }
+          : undefined,
+      })
+    } finally {
+      setDownloadingPdfKey(null)
+    }
+  }
 
   const handleDeleteCampaign = async (campaign: StoredCampaign) => {
     if (deletingId) return
@@ -441,7 +500,9 @@ export function DashboardScreen({
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {campaigns.slice(0, 3).map((c) => (
+                    {campaigns.slice(0, 3).map((c) => {
+                      const campInvoice = findInvoiceForCampaign(c)
+                      return (
                       <div
                         key={c.id}
                         onClick={() => onOpenCampaign(c)}
@@ -456,7 +517,45 @@ export function DashboardScreen({
                         </div>
                         <div className="flex items-center justify-between mt-3 pt-2 border-t border-black/4 gap-2">
                           <Badge color={c.status === 'published' ? 'teal' : 'purple'}>{c.status}</Badge>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
+                            {(campInvoice || c.status === 'published') && (
+                              <>
+                                {campInvoice && (
+                                  <button
+                                    type="button"
+                                    title="View GST Invoice"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setSelectedInvoice(campInvoice)
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-black/10 hover:bg-black/5 text-[11px] font-['Outfit'] font-semibold text-foreground cursor-pointer"
+                                  >
+                                    <Receipt size={11} /> Invoice
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  title="Download PDF Invoice"
+                                  disabled={downloadingPdfKey === `card-${c.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    void handleDownloadInvoicePdf({
+                                      key: `card-${c.id}`,
+                                      invoice: campInvoice,
+                                      campaign: c,
+                                    })
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#00A882]/12 hover:bg-[#00A882]/22 text-[11px] font-['Outfit'] font-bold text-[#007A5E] cursor-pointer disabled:opacity-50"
+                                >
+                                  {downloadingPdfKey === `card-${c.id}` ? (
+                                    <Loader2 size={11} className="animate-spin" />
+                                  ) : (
+                                    <Download size={11} />
+                                  )}
+                                  PDF
+                                </button>
+                              </>
+                            )}
                             {confirmDeleteId === c.id ? (
                               <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                                 <button
@@ -492,7 +591,8 @@ export function DashboardScreen({
                           </div>
                         </div>
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -554,7 +654,9 @@ export function DashboardScreen({
                         </td>
                       </tr>
                     ) : (
-                      filteredCampaigns.map((c) => (
+                      filteredCampaigns.map((c) => {
+                        const campInvoice = findInvoiceForCampaign(c)
+                        return (
                         <tr key={c.id} className="border-b border-black/4 hover:bg-black/2 transition-colors">
                           <td className="px-6 py-3">
                             <div className="w-12 h-10 rounded-lg overflow-hidden bg-[#EDF0F8] relative">
@@ -585,13 +687,45 @@ export function DashboardScreen({
                             )}
                           </td>
                           <td className="px-6 py-3">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <button
                                 onClick={() => onOpenCampaign(c)}
                                 className="px-3 py-1 rounded-lg bg-[#6C5FE6]/10 text-[#6C5FE6] text-xs font-['Outfit'] font-bold hover:bg-[#6C5FE6]/20 cursor-pointer"
                               >
                                 Edit / Preview
                               </button>
+                              {(campInvoice || c.status === 'published') && (
+                                <>
+                                  {campInvoice && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedInvoice(campInvoice)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-black/10 hover:bg-black/5 text-foreground text-xs font-['Outfit'] font-semibold cursor-pointer"
+                                    >
+                                      <Receipt size={12} /> Invoice
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={downloadingPdfKey === `camp-${c.id}`}
+                                    onClick={() =>
+                                      void handleDownloadInvoicePdf({
+                                        key: `camp-${c.id}`,
+                                        invoice: campInvoice,
+                                        campaign: c,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00A882]/12 hover:bg-[#00A882]/22 text-[#007A5E] text-xs font-['Outfit'] font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    {downloadingPdfKey === `camp-${c.id}` ? (
+                                      <Loader2 size={12} className="animate-spin" />
+                                    ) : (
+                                      <Download size={12} />
+                                    )}
+                                    PDF
+                                  </button>
+                                </>
+                              )}
                               {confirmDeleteId === c.id ? (
                                 <>
                                   <button
@@ -622,7 +756,8 @@ export function DashboardScreen({
                             </div>
                           </td>
                         </tr>
-                      ))
+                        )
+                      })
                     )}
                   </tbody>
                 </table>
@@ -933,12 +1068,32 @@ export function DashboardScreen({
                             <Badge color={inv.status === 'paid' ? 'teal' : 'amber'}>{inv.status}</Badge>
                           </td>
                           <td className="px-6 py-4">
-                            <button
-                              onClick={() => setSelectedInvoice(inv)}
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/8 hover:bg-black/5 text-xs font-['Outfit'] font-semibold text-foreground transition-all cursor-pointer"
-                            >
-                              <Download size={12} /> Tax Invoice
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => setSelectedInvoice(inv)}
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/8 hover:bg-black/5 text-xs font-['Outfit'] font-semibold text-foreground transition-all cursor-pointer"
+                              >
+                                <Eye size={12} /> View
+                              </button>
+                              <button
+                                type="button"
+                                disabled={downloadingPdfKey === `inv-${inv.id}`}
+                                onClick={() =>
+                                  void handleDownloadInvoicePdf({
+                                    key: `inv-${inv.id}`,
+                                    invoice: inv,
+                                  })
+                                }
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white text-xs font-['Outfit'] font-semibold transition-all cursor-pointer disabled:opacity-50"
+                              >
+                                {downloadingPdfKey === `inv-${inv.id}` ? (
+                                  <Loader2 size={12} className="animate-spin" />
+                                ) : (
+                                  <Download size={12} />
+                                )}
+                                PDF
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1154,10 +1309,10 @@ export function DashboardScreen({
         </div>
       </main>
 
-      {/* Printable GST Tax Invoice Modal */}
+      {/* Clean GST Tax Invoice Modal */}
       {selectedInvoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
-          <div className="bg-white border border-black/10 rounded-3xl max-w-lg w-full p-7 shadow-2xl space-y-5 relative">
+          <div className="bg-white border border-black/10 rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl space-y-5 relative max-h-[92vh] overflow-y-auto">
             <button
               type="button"
               onClick={() => setSelectedInvoice(null)}
@@ -1167,83 +1322,140 @@ export function DashboardScreen({
               <X size={18} />
             </button>
 
-            <div className="flex items-start justify-between border-b border-black/8 pb-4">
-              <div>
-                <PwLogo size="sm" />
-                <div className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground mt-2">
-                  PixelWord · pixelword.in
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-xs font-['Outfit'] font-bold text-[#00A882] uppercase">
-                  GST TAX INVOICE ({selectedInvoice.status})
-                </div>
-                <div className="text-xs font-['JetBrains_Mono'] font-bold text-foreground mt-0.5">
-                  {selectedInvoice.id}
-                </div>
-                <div className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground">
-                  {selectedInvoice.date}
-                </div>
+            <div className="flex items-start justify-between pr-6">
+              <PwLogo size="sm" />
+              <div className="text-right text-[11px] font-['Inter'] text-muted-foreground leading-snug">
+                <div className="font-['Outfit'] font-bold text-[#1C1C24] text-xs">PixelWord</div>
+                <div>India · https://pixelword.in</div>
+                <div>founder@pixelword.in</div>
               </div>
             </div>
 
-            <div className="space-y-2.5 text-xs font-['Inter']">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Billed To:</span>
-                <span className="font-semibold text-foreground">
-                  {company || `${firstName} ${lastName}`.trim() || user?.email} ({user?.email})
-                </span>
+            <div className="grid grid-cols-1 sm:grid-cols-5 rounded-xl overflow-hidden shadow-xs">
+              <div className="sm:col-span-3 bg-[#6C5FE6] text-white px-5 py-4 flex flex-col justify-center">
+                <div className="font-['Outfit'] font-black text-base sm:text-lg tracking-tight">
+                  INVOICE #{selectedInvoice.id}
+                </div>
+                <div className="text-[10px] font-['JetBrains_Mono'] uppercase tracking-wider text-white/80 mt-0.5">
+                  18% GST Tax Invoice · SAC 998361
+                </div>
               </div>
-              {selectedInvoice.gstin && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Buyer GSTIN (ITC):</span>
-                  <span className="font-['JetBrains_Mono'] font-bold text-foreground">
-                    {selectedInvoice.gstin}
+              <div className="sm:col-span-2 bg-[#1C1C24] text-white px-4 py-3.5 text-[11px] flex flex-col justify-center gap-1">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-300">Order</span>
+                  <span className="font-['JetBrains_Mono'] font-bold truncate">
+                    {selectedInvoice.orderId || selectedInvoice.id}
                   </span>
                 </div>
-              )}
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Service (SAC 998361):</span>
-                <span className="font-semibold text-foreground">{selectedInvoice.campaign}</span>
-              </div>
-              {selectedInvoice.city && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Canvas City:</span>
-                  <span className="font-semibold text-foreground capitalize">{selectedInvoice.city}</span>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-300">Date</span>
+                  <span className="font-['JetBrains_Mono'] font-bold">{selectedInvoice.date}</span>
                 </div>
-              )}
-              {selectedInvoice.orderId && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Order ID:</span>
-                  <span className="font-['JetBrains_Mono'] text-foreground">{selectedInvoice.orderId}</span>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-300">Status</span>
+                  <span className="font-['Outfit'] font-extrabold text-[#34D399] uppercase">
+                    {selectedInvoice.status}
+                  </span>
                 </div>
-              )}
-              {selectedInvoice.utr && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Payment / UTR Ref:</span>
-                  <span className="font-['JetBrains_Mono'] font-semibold text-foreground">{selectedInvoice.utr}</span>
-                </div>
-              )}
-              <div className="border-t border-black/8 pt-2.5 mt-2 flex justify-between">
-                <span className="text-muted-foreground">Base Amount:</span>
-                <span className="font-['JetBrains_Mono'] text-foreground">{selectedInvoice.subtotal}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">GST (18%):</span>
-                <span className="font-['JetBrains_Mono'] text-foreground">{selectedInvoice.gst}</span>
-              </div>
-              <div className="border-t border-black/8 pt-2.5 flex justify-between text-sm font-['Outfit'] font-black text-[#6C5FE6]">
-                <span>Total Paid:</span>
-                <span>{selectedInvoice.amount}</span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-2">
-              <span className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground">
-                Settled via Razorpay Checkout
-              </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-['Inter']">
+              <div className="border-l-2 border-[#6C5FE6] pl-3 space-y-0.5">
+                <div className="text-[10px] font-['JetBrains_Mono'] uppercase font-bold text-muted-foreground">Billed To</div>
+                <div className="font-['Outfit'] font-bold text-foreground">
+                  {company || `${firstName} ${lastName}`.trim() || user?.email || 'Advertiser'}
+                </div>
+                <div className="text-muted-foreground">{user?.email}</div>
+                {selectedInvoice.gstin && (
+                  <div className="font-['JetBrains_Mono'] font-bold text-foreground">
+                    GSTIN: {selectedInvoice.gstin}
+                  </div>
+                )}
+              </div>
+              <div className="border-l-2 border-slate-200 pl-3 space-y-1">
+                <div className="text-[10px] font-['JetBrains_Mono'] uppercase font-bold text-muted-foreground">Payment &amp; Placement</div>
+                <div className="font-semibold text-foreground capitalize">
+                  {selectedInvoice.city || 'India'} Canvas
+                  {selectedInvoice.durationDays ? ` · ${selectedInvoice.durationDays} Days` : ''}
+                </div>
+                <div className="text-muted-foreground">Razorpay Checkout</div>
+                {selectedInvoice.utr && (
+                  <div className="font-['JetBrains_Mono'] text-[11px] font-semibold text-[#6C5FE6] truncate">
+                    Ref: {selectedInvoice.utr}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl overflow-hidden border border-black/8">
+              <div className="grid grid-cols-12 bg-[#1C1C24] text-white text-[11px] font-['Outfit'] font-bold px-4 py-2.5">
+                <div className="col-span-6">Items</div>
+                <div className="col-span-3">Duration</div>
+                <div className="col-span-3 text-right">Subtotal</div>
+              </div>
+              <div className="grid grid-cols-12 bg-[#F4F6FB] px-4 py-3 text-xs items-start border-b border-black/5">
+                <div className="col-span-6 pr-2">
+                  <div className="font-['Outfit'] font-bold text-foreground">{selectedInvoice.campaign}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {[selectedInvoice.city, selectedInvoice.dimensions, 'SAC 998361']
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                </div>
+                <div className="col-span-3 font-['JetBrains_Mono'] text-foreground">
+                  {selectedInvoice.durationDays ? `${selectedInvoice.durationDays} Days` : '1 Booking'}
+                </div>
+                <div className="col-span-3 text-right font-['JetBrains_Mono'] font-semibold text-foreground">
+                  {selectedInvoice.subtotal}
+                </div>
+              </div>
+              <div className="grid grid-cols-12 bg-white px-4 py-2.5 text-xs items-center">
+                <div className="col-span-6 font-semibold text-foreground">GST (18% Govt. Tax)</div>
+                <div className="col-span-3 font-['JetBrains_Mono'] text-muted-foreground">18%</div>
+                <div className="col-span-3 text-right font-['JetBrains_Mono'] font-semibold text-foreground">
+                  {selectedInvoice.gst}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <div className="w-60 space-y-1 text-xs">
+                <div className="flex justify-between px-3 py-1.5 bg-[#F4F6FB] rounded">
+                  <span className="text-muted-foreground">Taxable Subtotal</span>
+                  <span className="font-['JetBrains_Mono'] font-semibold">{selectedInvoice.subtotal}</span>
+                </div>
+                <div className="flex justify-between px-3 py-1.5">
+                  <span className="text-muted-foreground">GST (18%)</span>
+                  <span className="font-['JetBrains_Mono'] font-semibold">{selectedInvoice.gst}</span>
+                </div>
+                <div className="flex justify-between px-3 py-2 bg-[#EDF0F8] border-l-3 border-[#6C5FE6] font-['Outfit'] font-black text-sm text-[#6C5FE6]">
+                  <span className="text-[#1C1C24]">Grand Total</span>
+                  <span>{selectedInvoice.amount}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
               <PrimaryBtn
-                small
+                className="flex-1 justify-center"
+                disabled={downloadingPdfKey === `modal-${selectedInvoice.id}`}
+                onClick={() =>
+                  void handleDownloadInvoicePdf({
+                    key: `modal-${selectedInvoice.id}`,
+                    invoice: selectedInvoice,
+                  })
+                }
+              >
+                {downloadingPdfKey === `modal-${selectedInvoice.id}` ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Download size={14} />
+                )}
+                Download PDF Invoice
+              </PrimaryBtn>
+              <GhostBtn
+                className="justify-center"
                 onClick={() =>
                   printGstInvoicePdf({
                     invoiceNumber: selectedInvoice.id,
@@ -1266,8 +1478,8 @@ export function DashboardScreen({
                   })
                 }
               >
-                <Printer size={14} /> Download / Print A4 PDF
-              </PrimaryBtn>
+                <Printer size={14} /> Print
+              </GhostBtn>
             </div>
           </div>
         </div>

@@ -88,13 +88,14 @@ export async function finalizeVerifiedPaymentSettlement({
   }
 
   // 3. Publish campaign so it goes live for exact paid duration (1d = 24 hours from settlement)
+  let resolvedDimensions: string | undefined = meta.dimensions ? String(meta.dimensions) : undefined
   if (campaignId) {
     try {
       const durationDays = Math.max(1, Number(meta.days || meta.durationDays) || 1)
       const nowMs = Date.now()
       const startsAtIso = new Date(nowMs).toISOString()
       const endsAtIso = new Date(nowMs + durationDays * 24 * 60 * 60 * 1000).toISOString()
-      await payload.update({
+      const updatedCamp = (await payload.update({
         collection: 'campaigns',
         id: campaignId,
         data: {
@@ -103,7 +104,10 @@ export async function finalizeVerifiedPaymentSettlement({
           endsAt: endsAtIso,
         } as any,
         overrideAccess: true,
-      })
+      })) as any
+      if (!resolvedDimensions && updatedCamp?.width && updatedCamp?.height) {
+        resolvedDimensions = `${updatedCamp.width} × ${updatedCamp.height} px`
+      }
     } catch (campErr) {
       console.warn('[Payment Settlement] Campaign publish note:', campErr)
     }
@@ -174,7 +178,10 @@ export async function finalizeVerifiedPaymentSettlement({
 
   // 6. Resolve email recipient and send GST invoice via Resend
   let recipientEmail = userObj?.email || meta.customerEmail
-  let customerName = userObj?.firstName || ''
+  let customerName =
+    userObj?.company ||
+    `${userObj?.firstName || ''} ${userObj?.lastName || ''}`.trim() ||
+    ''
   if (!recipientEmail && userId) {
     try {
       const userDoc = await payload.findByID({
@@ -183,7 +190,10 @@ export async function finalizeVerifiedPaymentSettlement({
         overrideAccess: true,
       })
       recipientEmail = userDoc?.email
-      customerName = (userDoc as any)?.firstName || ''
+      customerName =
+        (userDoc as any)?.company ||
+        `${(userDoc as any)?.firstName || ''} ${(userDoc as any)?.lastName || ''}`.trim() ||
+        ''
     } catch {}
   }
 
@@ -192,8 +202,10 @@ export async function finalizeVerifiedPaymentSettlement({
       to: recipientEmail,
       customerName: customerName || recipientEmail.split('@')[0],
       invoiceNumber,
+      orderId: String(meta.orderId || paymentDoc.paymentId || ''),
       campaignName: String(meta.campaignName || `Campaign #${campaignId || ''}`),
       city: String(meta.city || 'India'),
+      dimensions: resolvedDimensions,
       days: Number(meta.days) || 1,
       subtotal,
       gstAmount,

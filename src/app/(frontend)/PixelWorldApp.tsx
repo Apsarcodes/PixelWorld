@@ -20,6 +20,90 @@ import { UserProfileScreen } from '@/components/screens/UserProfileScreen'
 import { isOwnerEmail } from '@/constants/auth'
 import { detectUserCity } from '@/lib/geo'
 
+function pathToScreen(pathname: string, adminHost: boolean): Screen | null {
+  const clean = pathname.replace(/\/+$/, '') || '/'
+  if (adminHost) {
+    if (clean === '/admin-canvas') return 'admin-canvas'
+    if (clean === '/admin-mod') return 'admin-mod'
+    if (clean === '/profile' || clean === '/admin-profile') return 'profile'
+    if (clean === '/' || clean === '/admin-portal' || clean === '/login' || clean === '/signup') {
+      return 'admin'
+    }
+    return null
+  }
+  switch (clean) {
+    case '/':
+      return 'landing'
+    case '/cities':
+      return 'country'
+    case '/canvas':
+      return 'canvas'
+    case '/create-ad':
+      return 'create-ad'
+    case '/checkout':
+      return 'checkout'
+    case '/dashboard':
+      return 'dashboard'
+    case '/expiring':
+      return 'expiring'
+    case '/login':
+      return 'login'
+    case '/signup':
+      return 'signup'
+    case '/profile':
+      return 'profile'
+    case '/admin-portal':
+      return 'admin'
+    case '/admin-canvas':
+      return 'admin-canvas'
+    case '/admin-mod':
+      return 'admin-mod'
+    case '/admin-profile':
+      return 'profile'
+    default:
+      return null
+  }
+}
+
+function screenToPath(target: Screen, adminHost: boolean, city?: string): string {
+  if (adminHost) {
+    if (target === 'admin-canvas') return '/admin-canvas'
+    if (target === 'admin-mod') return '/admin-mod'
+    if (target === 'profile') return '/profile'
+    return '/'
+  }
+  switch (target) {
+    case 'landing':
+      return '/'
+    case 'country':
+      return '/cities'
+    case 'canvas':
+      return `/canvas?city=${encodeURIComponent(city || 'mumbai')}`
+    case 'create-ad':
+      return '/create-ad'
+    case 'checkout':
+      return '/checkout'
+    case 'dashboard':
+      return '/dashboard'
+    case 'expiring':
+      return '/expiring'
+    case 'login':
+      return '/login'
+    case 'signup':
+      return '/signup'
+    case 'profile':
+      return '/profile'
+    case 'admin':
+      return '/admin-portal'
+    case 'admin-canvas':
+      return '/admin-canvas'
+    case 'admin-mod':
+      return '/admin-mod'
+    default:
+      return '/'
+  }
+}
+
 export default function PixelWorldApp({
   initialUser,
   initialScreen,
@@ -168,17 +252,43 @@ export default function PixelWorldApp({
       setHistory((h) => h.slice(0, -1))
       if (typeof window !== 'undefined') {
         localStorage.setItem('pixelworld_active_screen', prev)
+        try {
+          window.history.replaceState(
+            { screen: prev },
+            '',
+            screenToPath(prev, adminHostMode, selectedCity),
+          )
+        } catch {}
       }
       setScreen(prev)
     } else {
       // Sensible fallback based on current screen
-      if (screen === 'checkout') setScreen(activeCampaign ? 'create-ad' : 'canvas')
-      else if (screen === 'create-ad') setScreen('canvas')
-      else if (screen === 'admin-mod' || screen === 'admin-canvas') setScreen('admin')
-      else if (screen === 'admin') setScreen('canvas')
-      else if (screen === 'dashboard') setScreen('canvas')
-      else if (screen === 'country' || screen === 'login' || screen === 'signup' || screen === 'profile') setScreen('landing')
-      else setScreen('landing')
+      const fallback: Screen =
+        screen === 'checkout'
+          ? activeCampaign
+            ? 'create-ad'
+            : 'canvas'
+          : screen === 'create-ad'
+            ? 'canvas'
+            : screen === 'admin-mod' || screen === 'admin-canvas'
+              ? 'admin'
+              : screen === 'admin'
+                ? adminHostMode
+                  ? 'admin'
+                  : 'canvas'
+                : screen === 'dashboard'
+                  ? 'canvas'
+                  : 'landing'
+      if (typeof window !== 'undefined') {
+        try {
+          window.history.replaceState(
+            { screen: fallback },
+            '',
+            screenToPath(fallback, adminHostMode, selectedCity),
+          )
+        } catch {}
+      }
+      setScreen(fallback)
     }
   }
 
@@ -201,14 +311,11 @@ export default function PixelWorldApp({
 
   useEffect(() => {
     const handlePopState = (e: PopStateEvent) => {
-      const targetScreen =
+      const targetScreen: Screen =
         e.state?.screen ||
         (new URLSearchParams(window.location.search).get('screen') as Screen) ||
-        (window.location.pathname === '/canvas'
-          ? 'canvas'
-          : window.location.pathname === '/cities'
-            ? 'country'
-            : 'landing')
+        pathToScreen(window.location.pathname, adminHostMode) ||
+        (adminHostMode ? 'admin' : 'landing')
 
       const activeUser = currentUserRef.current
       if (
@@ -217,17 +324,38 @@ export default function PixelWorldApp({
       ) {
         const homeScreen = defaultHomeForUser(activeUser)
         try {
-          window.history.replaceState({ screen: homeScreen }, '', `/?screen=${homeScreen}`)
+          window.history.replaceState(
+            { screen: homeScreen },
+            '',
+            screenToPath(homeScreen, adminHostMode, selectedCity),
+          )
         } catch {}
         localStorage.setItem('pixelworld_active_screen', homeScreen)
         setScreen(homeScreen)
+        return
+      }
+      if (
+        !activeUser &&
+        (targetScreen === 'dashboard' ||
+          targetScreen === 'expiring' ||
+          targetScreen === 'profile' ||
+          targetScreen.startsWith('admin'))
+      ) {
+        try {
+          window.history.replaceState(
+            { screen: 'login' },
+            '',
+            adminHostMode ? '/' : '/login',
+          )
+        } catch {}
+        setScreen('login')
         return
       }
       setScreen(targetScreen)
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
-  }, [defaultHomeForUser])
+  }, [adminHostMode, defaultHomeForUser, selectedCity])
 
   useEffect(() => {
     document.documentElement.classList.remove('dark')
@@ -253,7 +381,11 @@ export default function PixelWorldApp({
       const authSuccess = searchParams.get('auth_success')
       if (authSuccess) {
         localStorage.removeItem('pixelworld_signed_out')
-        window.history.replaceState({}, '', window.location.pathname + (searchParams.get('screen') ? `?screen=${searchParams.get('screen')}` : ''))
+        const cleanSearch = new URLSearchParams(window.location.search)
+        cleanSearch.delete('auth_success')
+        cleanSearch.delete('screen')
+        const qs = cleanSearch.toString()
+        window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''))
       }
     }
 
@@ -280,22 +412,38 @@ export default function PixelWorldApp({
           // Session restore & authenticated route guard
           if (typeof window !== 'undefined') {
             const urlScreen = new URLSearchParams(window.location.search).get('screen') as Screen
+            const pathScreen = pathToScreen(window.location.pathname, adminHostMode)
+            const userIsAdmin = result.user.role === 'admin' || isOwnerEmail(result.user.email)
+
             if (adminHostMode) {
-              const userIsAdmin = result.user.role === 'admin' || isOwnerEmail(result.user.email)
               if (userIsAdmin) {
+                const candidate = urlScreen || pathScreen
                 const validAdminScreen =
-                  urlScreen === 'admin-mod' || urlScreen === 'admin-canvas' || urlScreen === 'profile'
-                    ? urlScreen
+                  candidate === 'admin-mod' || candidate === 'admin-canvas' || candidate === 'profile'
+                    ? candidate
                     : 'admin'
+                const targetUrl = screenToPath(validAdminScreen, true)
+                if (window.location.pathname !== targetUrl || urlScreen) {
+                  try {
+                    window.history.replaceState({ screen: validAdminScreen }, '', targetUrl)
+                  } catch {}
+                }
                 setScreen(validAdminScreen)
               }
-            } else if (!initialScreen) {
+            } else {
               const saved = localStorage.getItem('pixelworld_active_screen') as Screen
-              const userIsAdmin = result.user.role === 'admin' || isOwnerEmail(result.user.email)
               const homeScreen = defaultHomeForUser(result.user)
+              const currentRoute = urlScreen || pathScreen || initialScreen
 
               let resolved: Screen = homeScreen
-              const candidate = urlScreen || saved
+              const candidate =
+                currentRoute &&
+                currentRoute !== 'landing' &&
+                currentRoute !== 'login' &&
+                currentRoute !== 'signup'
+                  ? currentRoute
+                  : saved
+
               if (candidate && candidate !== 'landing' && candidate !== 'login' && candidate !== 'signup') {
                 if (candidate.startsWith('admin') && !userIsAdmin) {
                   resolved = 'dashboard'
@@ -310,13 +458,9 @@ export default function PixelWorldApp({
               }
 
               localStorage.setItem('pixelworld_active_screen', resolved)
-              if (!urlScreen || urlScreen === 'landing' || urlScreen === 'login' || urlScreen === 'signup' || resolved !== urlScreen) {
-                const targetUrl =
-                  resolved === 'canvas'
-                    ? '/canvas'
-                    : resolved === 'country'
-                      ? '/cities'
-                      : `/?screen=${resolved}`
+              const targetUrl = screenToPath(resolved, false, selectedCity)
+              const targetPathname = targetUrl.split('?')[0]
+              if (window.location.pathname !== targetPathname || urlScreen) {
                 try {
                   window.history.replaceState({ screen: resolved }, '', targetUrl)
                 } catch {}
@@ -328,6 +472,16 @@ export default function PixelWorldApp({
           setCurrentUser(null)
           if (typeof window !== 'undefined') {
             localStorage.removeItem('pixelworld_active_screen')
+            const pathScreen = pathToScreen(window.location.pathname, adminHostMode)
+            if (
+              !adminHostMode &&
+              (pathScreen === 'dashboard' || pathScreen === 'expiring' || pathScreen === 'profile')
+            ) {
+              try {
+                window.history.replaceState({ screen: 'login' }, '', '/login')
+              } catch {}
+              setScreen('login')
+            }
           }
         }
       })
@@ -404,7 +558,13 @@ export default function PixelWorldApp({
       (window.location.hostname === 'pixelword.in' || window.location.hostname === 'www.pixelword.in') &&
       nextScreen.startsWith('admin')
     ) {
-      window.location.href = 'https://admin.pixelword.in/'
+      const adminSubPath =
+        nextScreen === 'admin-canvas'
+          ? '/admin-canvas'
+          : nextScreen === 'admin-mod'
+            ? '/admin-mod'
+            : '/'
+      window.location.href = `https://admin.pixelword.in${adminSubPath}`
       return
     }
 
@@ -463,17 +623,7 @@ export default function PixelWorldApp({
 
     if (typeof window !== 'undefined') {
       localStorage.setItem('pixelworld_active_screen', resolvedScreen)
-      const targetUrl = adminHostMode
-        ? resolvedScreen === 'admin' || resolvedScreen === 'login'
-          ? '/'
-          : `/?screen=${resolvedScreen}`
-        : resolvedScreen === 'landing'
-          ? '/'
-          : resolvedScreen === 'canvas'
-            ? `/canvas?city=${encodeURIComponent(selectedCity || 'mumbai')}`
-            : resolvedScreen === 'country'
-              ? '/cities'
-              : `/?screen=${resolvedScreen}`
+      const targetUrl = screenToPath(resolvedScreen, adminHostMode, selectedCity)
       try {
         if (options?.replace) {
           window.history.replaceState({ screen: resolvedScreen }, '', targetUrl)
@@ -586,7 +736,7 @@ export default function PixelWorldApp({
                 Sign out &amp; Sign in as Admin
               </button>
               <a
-                href="https://pixelword.in/?screen=dashboard"
+                href="https://pixelword.in/dashboard"
                 className="w-full py-2.5 rounded-xl border border-black/10 hover:bg-black/5 text-foreground font-['Outfit'] font-semibold text-sm transition-colors"
               >
                 Open Advertiser Dashboard (pixelword.in)

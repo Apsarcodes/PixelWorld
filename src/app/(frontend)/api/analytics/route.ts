@@ -157,37 +157,97 @@ export async function GET(request: Request) {
           'Ad Booking',
         createdAt: p.createdAt,
       })),
-      invoices: invoicesResult.docs.map((inv: any) => {
-        const linkedPaymentId =
-          typeof inv.payment === 'object' && inv.payment ? inv.payment.id : inv.payment
-        const matchedPayment = paymentsResult.docs.find(
-          (p: any) => String(p.id) === String(linkedPaymentId),
-        ) as any
-        const invCampaign =
-          typeof inv.campaign === 'object' && inv.campaign ? inv.campaign : null
-        return {
-          id: inv.invoiceNumber,
-          campaign:
-            (invCampaign && invCampaign.name) ||
-            matchedPayment?.metadata?.campaignName ||
-            `Invoice ${inv.invoiceNumber}`,
-          date: inv.issuedAt ? new Date(inv.issuedAt).toLocaleDateString('en-IN') : 'Recent',
-          subtotal: `₹${(Number(inv.amount) || 0).toLocaleString('en-IN')}`,
-          gst: `₹${(Number(inv.tax) || 0).toLocaleString('en-IN')}`,
-          amount: `₹${(Number(inv.totalAmount) || 0).toLocaleString('en-IN')}`,
-          totalNumeric: Number(inv.totalAmount) || 0,
-          status: inv.status,
-          gstin: matchedPayment?.metadata?.gstin || '',
-          utr: matchedPayment?.transactionHash || matchedPayment?.metadata?.utr || '',
-          orderId: matchedPayment?.metadata?.orderId || '',
-          city: matchedPayment?.metadata?.city || '',
-          durationDays: matchedPayment?.metadata?.days || undefined,
-          dimensions:
-            invCampaign?.width && invCampaign?.height
-              ? `${invCampaign.width} × ${invCampaign.height} px`
-              : '',
+      invoices: (() => {
+        const mapped = invoicesResult.docs.map((inv: any) => {
+          const linkedPaymentId =
+            typeof inv.payment === 'object' && inv.payment ? inv.payment.id : inv.payment
+          const matchedPayment = paymentsResult.docs.find(
+            (p: any) => String(p.id) === String(linkedPaymentId),
+          ) as any
+          const invCampaign =
+            typeof inv.campaign === 'object' && inv.campaign ? inv.campaign : null
+          const resolvedCampaignId =
+            invCampaign?.id ??
+            (typeof inv.campaign !== 'object' ? inv.campaign : null) ??
+            (typeof matchedPayment?.campaign === 'object'
+              ? matchedPayment?.campaign?.id
+              : matchedPayment?.campaign) ??
+            matchedPayment?.metadata?.campaignId ??
+            null
+          return {
+            id: inv.invoiceNumber,
+            campaignId: resolvedCampaignId ? String(resolvedCampaignId) : undefined,
+            paymentId: linkedPaymentId ? String(linkedPaymentId) : undefined,
+            campaign:
+              (invCampaign && invCampaign.name) ||
+              matchedPayment?.metadata?.campaignName ||
+              `Invoice ${inv.invoiceNumber}`,
+            date: inv.issuedAt
+              ? new Date(inv.issuedAt).toLocaleString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                  timeZone: 'Asia/Kolkata',
+                })
+              : 'Recent',
+            subtotal: `₹${(Number(inv.amount) || 0).toLocaleString('en-IN')}`,
+            gst: `₹${(Number(inv.tax) || 0).toLocaleString('en-IN')}`,
+            amount: `₹${(Number(inv.totalAmount) || 0).toLocaleString('en-IN')}`,
+            totalNumeric: Number(inv.totalAmount) || 0,
+            status: inv.status,
+            gstin: matchedPayment?.metadata?.gstin || '',
+            utr: matchedPayment?.transactionHash || matchedPayment?.metadata?.utr || '',
+            orderId: matchedPayment?.metadata?.orderId || matchedPayment?.paymentId || '',
+            city: matchedPayment?.metadata?.city || '',
+            durationDays: matchedPayment?.metadata?.days || undefined,
+            dimensions:
+              invCampaign?.width && invCampaign?.height
+                ? `${invCampaign.width} × ${invCampaign.height} px`
+                : '',
+          }
+        })
+
+        // Ensure any verified payment without an explicit invoice row also exposes a downloadable invoice
+        for (const p of paymentsResult.docs as any[]) {
+          if (p.status !== 'success' && p.status !== 'completed') continue
+          const alreadyHas = mapped.some((m) => m.paymentId && String(m.paymentId) === String(p.id))
+          if (alreadyHas) continue
+          const totalNumeric = Number(p.amount) || 0
+          const subtotalNumeric = Math.round(totalNumeric / 1.18)
+          const gstNumeric = Math.max(0, totalNumeric - subtotalNumeric)
+          const campObj = typeof p.campaign === 'object' && p.campaign ? p.campaign : null
+          const resolvedCampId = campObj?.id ?? p.campaign ?? p.metadata?.campaignId
+          const invNo = `INV-${new Date(p.createdAt || Date.now()).getFullYear()}-${String(p.id).padStart(4, '0')}`
+          mapped.push({
+            id: invNo,
+            campaignId: resolvedCampId ? String(resolvedCampId) : undefined,
+            paymentId: String(p.id),
+            campaign: campObj?.name || p.metadata?.campaignName || 'Ad Booking',
+            date: p.createdAt
+              ? new Date(p.createdAt).toLocaleString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                  timeZone: 'Asia/Kolkata',
+                })
+              : 'Recent',
+            subtotal: `₹${subtotalNumeric.toLocaleString('en-IN')}`,
+            gst: `₹${gstNumeric.toLocaleString('en-IN')}`,
+            amount: `₹${totalNumeric.toLocaleString('en-IN')}`,
+            totalNumeric,
+            status: 'paid',
+            gstin: p.metadata?.gstin || '',
+            utr: p.transactionHash || p.metadata?.utr || '',
+            orderId: p.metadata?.orderId || p.paymentId || '',
+            city: p.metadata?.city || '',
+            durationDays: p.metadata?.days || undefined,
+            dimensions:
+              campObj?.width && campObj?.height ? `${campObj.width} × ${campObj.height} px` : '',
+          })
         }
-      }),
+
+        return mapped
+      })(),
       notifications: notificationsResult.docs.map((n: any) => ({
         id: n.id,
         title: n.title,

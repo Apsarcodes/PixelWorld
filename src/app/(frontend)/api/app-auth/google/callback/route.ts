@@ -64,7 +64,7 @@ export async function GET(request: Request) {
     await upsertGoogleAccount(profile)
 
     return Response.redirect(
-      `${origin}/?screen=${isAdminSubdomain ? 'admin' : 'dashboard'}&auth_success=1`,
+      `${origin}${isAdminSubdomain ? '/?auth_success=1' : '/dashboard?auth_success=1'}`,
       302,
     )
   } catch (err) {

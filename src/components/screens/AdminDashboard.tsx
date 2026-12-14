@@ -195,9 +195,6 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
   const [loadingUserId, setLoadingUserId] = useState<string | number | null>(null)
   const [actingUserId, setActingUserId] = useState<string | number | null>(null)
   const [userNotice, setUserNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-  const [testEmailTo, setTestEmailTo] = useState('founder@pixelword.in')
-  const [testingEmail, setTestingEmail] = useState(false)
-  const [testEmailResult, setTestEmailResult] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
@@ -335,29 +332,6 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
       setVerifyNotice({ type: 'error', text: err.message || 'Unable to delete payment record' })
     } finally {
       setDeletingPaymentId(null)
-    }
-  }
-
-  const handleSendTestEmail = async () => {
-    setTestingEmail(true)
-    setTestEmailResult(null)
-    try {
-      const res = await fetch('/api/admin/test-email', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...previewAuthorizationHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify({ to: testEmailTo.trim() }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Resend test failed.')
-      setTestEmailResult({ type: 'success', text: data.message })
-    } catch (err: any) {
-      setTestEmailResult({ type: 'error', text: err.message || 'Unable to send test email.' })
-    } finally {
-      setTestingEmail(false)
     }
   }
 
@@ -1644,51 +1618,6 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                         </span>
                       </div>
                     </div>
-                  </div>
-
-                  <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] p-6 space-y-4">
-                    <div>
-                      <h3 className="font-['Outfit'] font-bold text-base text-foreground">
-                        Test Resend Live Email Delivery
-                      </h3>
-                      <p className="text-xs text-muted-foreground font-['Inter'] mt-0.5">
-                        Sends a live test email from this server and verifies your <code className="font-['JetBrains_Mono']">pixelword.in</code> domain status in Resend.
-                      </p>
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-3">
-                      <input
-                        type="email"
-                        value={testEmailTo}
-                        onChange={(e) => setTestEmailTo(e.target.value)}
-                        placeholder="founder@pixelword.in"
-                        className="flex-1 bg-white border border-black/10 rounded-xl px-4 py-2.5 text-sm font-['JetBrains_Mono'] text-foreground focus:outline-none focus:border-[#6C5FE6]"
-                      />
-                      <button
-                        type="button"
-                        disabled={testingEmail || !testEmailTo.trim()}
-                        onClick={() => void handleSendTestEmail()}
-                        className="px-5 py-2.5 rounded-xl bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white text-xs font-['Outfit'] font-bold cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-2"
-                      >
-                        {testingEmail ? (
-                          <>
-                            <Loader2 size={14} className="animate-spin" /> Sending…
-                          </>
-                        ) : (
-                          <>Send Test Email →</>
-                        )}
-                      </button>
-                    </div>
-                    {testEmailResult && (
-                      <div
-                        className={`rounded-xl px-4 py-3 text-xs font-['Outfit'] font-semibold border ${
-                          testEmailResult.type === 'success'
-                            ? 'bg-[#00A882]/10 border-[#00A882]/25 text-[#007A5E]'
-                            : 'bg-red-500/10 border-red-500/20 text-red-600'
-                        }`}
-                      >
-                        {testEmailResult.text}
-                      </div>
-                    )}
                   </div>
                 </div>
               )}
