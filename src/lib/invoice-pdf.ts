@@ -351,8 +351,8 @@ export function buildGstInvoicePrintHtml(inv: PrintableGstInvoice): string {
       <div class="summary-grid">
         <div class="settlement">
           <strong>Payment Settlement Confirmed</strong><br />
-          Mode: Direct NPCI UPI Transfer<br />
-          ${inv.utr ? `12-Digit UTR / Reference: <strong class="mono">${esc(inv.utr)}</strong><br />` : ''}
+          Mode: Razorpay Checkout (UPI / Card / NetBanking)<br />
+          ${inv.utr ? `Transaction / UTR Ref: <strong class="mono">${esc(inv.utr)}</strong><br />` : ''}
           Status: <strong>${esc(inv.status.toUpperCase())}</strong>
         </div>
 

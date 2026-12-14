@@ -841,25 +841,25 @@ export function DashboardScreen({
             <div className="space-y-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="font-['Outfit'] font-bold text-lg text-foreground">Payments, UTR Verification &amp; Tax Invoices</h2>
+                  <h2 className="font-['Outfit'] font-bold text-lg text-foreground">Payments &amp; GST Tax Invoices</h2>
                   <p className="text-xs text-muted-foreground font-['Inter'] mt-0.5">
-                    Official 18% GST invoices are issued once UPI settlement is confirmed
+                    Official 18% GST invoices are issued automatically upon Razorpay settlement
                   </p>
                 </div>
                 <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#00A882]/10 border border-[#00A882]/20 text-[#00A882] text-xs font-['Outfit'] font-semibold">
-                  <CheckCircle2 size={14} /> Real-Time Payment Reconciliation
+                  <CheckCircle2 size={14} /> Instant Razorpay Reconciliation
                 </div>
               </div>
 
               {realPayments.length > 0 && (
                 <div className="rounded-2xl border border-black/6 bg-white overflow-hidden shadow-xs">
                   <div className="px-6 py-4 border-b border-black/6 bg-[#FAFBFD] font-['Outfit'] font-bold text-sm text-foreground">
-                    UPI Payment Submissions
+                    Payment Transactions
                   </div>
                   <table className="w-full">
                     <thead>
                       <tr className="border-b border-black/6 bg-[#FAFBFD]">
-                        {['Payment ID', 'Campaign', '12-Digit UTR', 'Amount', 'Verification Status', 'Submitted'].map((h) => (
+                        {['Payment ID', 'Campaign', 'Gateway / UTR Ref', 'Amount', 'Status', 'Date'].map((h) => (
                           <th key={h} className="text-left px-6 py-3 text-xs font-['JetBrains_Mono'] text-muted-foreground uppercase">
                             {h}
                           </th>
@@ -886,10 +886,10 @@ export function DashboardScreen({
                               {p.status === 'success'
                                 ? 'Verified & Paid'
                                 : p.status === 'failed'
-                                  ? 'Not Verified / Rejected'
+                                  ? 'Not Verified / Failed'
                                   : p.status === 'refunded'
                                     ? 'Refunded'
-                                    : 'Pending Bank Check'}
+                                    : 'Pending Settlement'}
                             </Badge>
                           </td>
                           <td className="px-6 py-3.5 font-['JetBrains_Mono'] text-xs text-muted-foreground">
@@ -1220,7 +1220,7 @@ export function DashboardScreen({
               )}
               {selectedInvoice.utr && (
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">12-Digit UPI UTR:</span>
+                  <span className="text-muted-foreground">Payment / UTR Ref:</span>
                   <span className="font-['JetBrains_Mono'] font-semibold text-foreground">{selectedInvoice.utr}</span>
                 </div>
               )}
@@ -1240,7 +1240,7 @@ export function DashboardScreen({
 
             <div className="flex items-center justify-between gap-3 pt-2">
               <span className="text-[11px] font-['JetBrains_Mono'] text-muted-foreground">
-                Settled via UPI (rafimmedia-1@oksbi)
+                Settled via Razorpay Checkout
               </span>
               <PrimaryBtn
                 small

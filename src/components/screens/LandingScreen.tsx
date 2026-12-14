@@ -201,7 +201,7 @@ export function LandingScreen({
             {[
               { v: '8 Metros', l: 'Across India' },
               { v: 'From ₹50/day', l: '7-Day Pack ₹350' },
-              { v: 'Direct UPI', l: '18% GST Invoice' },
+              { v: 'Razorpay', l: 'UPI · Cards · GST' },
               { v: 'No Wall', l: 'Preview Before Sign Up' },
             ].map((s) => (
               <div key={s.l} className="text-center">
@@ -694,7 +694,7 @@ export function LandingScreen({
                   href="/refund-policy"
                   className="inline-flex items-center gap-1 text-[#6C5FE6] font-semibold hover:underline"
                 >
-                  UPI Payment Protection &amp; Refunds →
+                  Razorpay Payment Protection &amp; Refunds →
                 </Link>
               </div>
             </div>
@@ -702,7 +702,7 @@ export function LandingScreen({
         </div>
         <div className="max-w-6xl mx-auto mt-10 pt-6 border-t border-black/6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground font-['JetBrains_Mono']">
           <span>© {new Date().getFullYear()} PixelWord (pixelword.in)</span>
-          <span>Direct UPI Settlement · 18% GST Tax Invoicing</span>
+          <span>Secured by Razorpay · 18% GST Tax Invoicing</span>
         </div>
       </footer>
 

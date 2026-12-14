@@ -88,7 +88,7 @@ export async function POST(request: Request) {
           verificationStatus: 'rejected',
           rejectedBy: user.email,
           rejectedAt: new Date().toISOString(),
-          rejectionReason: note || 'UPI UTR could not be matched with bank settlement.',
+          rejectionReason: note || 'Payment settlement could not be verified with the gateway.',
         },
       },
       overrideAccess: true,
@@ -122,7 +122,7 @@ export async function POST(request: Request) {
             title: 'Payment Verification Failed',
             message:
               note ||
-              `We could not verify UTR ${paymentDoc.transactionHash || ''} in our bank settlement. Your campaign remains a draft.`,
+              `We could not verify transaction ${paymentDoc.transactionHash || paymentDoc.paymentId || ''} with gateway settlement. Your campaign remains a draft.`,
             type: 'warning',
             read: false,
           },

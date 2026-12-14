@@ -114,9 +114,7 @@ export class PaymentService {
       lockExpiresAt,
       source: usingRazorpay
         ? 'razorpay_checkout'
-        : liveGateway
-          ? 'youpi_pg_live'
-          : 'upi_direct_fallback',
+        : 'youpi_pg_live',
       ...(params.gstin ? { gstin: params.gstin } : {}),
     }
 
@@ -162,7 +160,7 @@ export class PaymentService {
               ...(orderResult.razorpayOrderId
                 ? { razorpayOrderId: orderResult.razorpayOrderId }
                 : {}),
-              verificationStatus: liveGateway ? 'awaiting_gateway' : 'awaiting_utr',
+              verificationStatus: 'awaiting_gateway',
             },
           },
           overrideAccess: true,

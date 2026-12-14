@@ -208,7 +208,7 @@ export function LoginScreen({
       stats={[
         ['8 Metros', 'Indian Cities'],
         ['From ₹50', 'Daily Pricing'],
-        ['Direct UPI', 'GST Invoices'],
+        ['Razorpay', 'Instant Activation'],
       ]}
     />
   )

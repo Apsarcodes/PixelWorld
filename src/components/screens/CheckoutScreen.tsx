@@ -5,18 +5,12 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Check,
   CheckCircle2,
-  Clock,
-  Copy,
-  ExternalLink,
   Loader2,
   Printer,
   QrCode,
   Receipt,
   ShieldCheck,
-  Smartphone,
-  Sparkles,
   X,
 } from 'lucide-react'
 import type { Screen, StoredCampaign, AppUser } from '@/types/pixelworld'
@@ -75,21 +69,14 @@ export function CheckoutScreen({
   onPaymentConfirmed?: () => void
 }) {
   const [method, setMethod] = useState<'upi' | 'card' | 'netbanking'>('upi')
-  const [upiId, setUpiId] = useState('')
   const [gstin, setGstin] = useState('')
   const [gstinError, setGstinError] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [paymentSuccess, setPaymentSuccess] = useState(false)
-  const [pendingVerification, setPendingVerification] = useState(false)
-  const [submittedUtr, setSubmittedUtr] = useState('')
-  const [showUpiModal, setShowUpiModal] = useState(false)
+  const [paymentRef, setPaymentRef] = useState('')
   const [showTaxInvoice, setShowTaxInvoice] = useState(false)
-  const [countdown, setCountdown] = useState(15 * 60) // 15-minute lock timer
-  const [utrNumber, setUtrNumber] = useState('')
-  const [showManualUtr, setShowManualUtr] = useState(false)
   const [isConfirming, setIsConfirming] = useState(false)
-  const [copiedVpa, setCopiedVpa] = useState(false)
 
   // Delayed Sign-Up / Sign-In state right inside Checkout for guests
   const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup')
@@ -100,14 +87,6 @@ export function CheckoutScreen({
   const [authPassword, setAuthPassword] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
   const [authError, setAuthError] = useState('')
-
-  const copyVpa = () => {
-    if (typeof navigator !== 'undefined') {
-      navigator.clipboard.writeText('rafimmedia-1@oksbi')
-      setCopiedVpa(true)
-      setTimeout(() => setCopiedVpa(false), 2000)
-    }
-  }
 
   const [paymentDetails, setPaymentDetails] = useState<{
     orderId: string
@@ -120,23 +99,12 @@ export function CheckoutScreen({
     subtotal?: number
     gstAmount?: number
     checkoutUrl?: string
-    upiIntentUrl?: string
-    upiQrString?: string
     liveGateway?: boolean
   } | null>(null)
 
-  // Countdown timer for 15-minute reservation lock
+  // Polling backup for Razorpay webhook settlement confirmation
   useEffect(() => {
-    if (!showUpiModal || paymentSuccess) return
-    const timer = setInterval(() => {
-      setCountdown((prev) => (prev > 0 ? prev - 1 : 0))
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [showUpiModal, paymentSuccess])
-
-  // Polling for real-time payment confirmation via gateway webhook or bank verification
-  useEffect(() => {
-    if ((!showUpiModal && !pendingVerification) || paymentSuccess || !paymentDetails?.paymentId) return
+    if (!isConfirming || paymentSuccess || !paymentDetails?.paymentId) return
 
     const pollInterval = setInterval(async () => {
       try {
@@ -147,14 +115,12 @@ export function CheckoutScreen({
         if (res.ok) {
           const data = await res.json()
           if (data.status === 'success') {
-            setShowUpiModal(false)
-            setPendingVerification(false)
+            setIsConfirming(false)
             setPaymentSuccess(true)
             onPaymentConfirmed?.()
           } else if (data.status === 'failed') {
-            setShowUpiModal(false)
-            setPendingVerification(false)
-            setError('Payment verification failed or was rejected. Please verify your UPI transaction and retry.')
+            setIsConfirming(false)
+            setError('Payment verification failed or was declined. Please retry via Razorpay Checkout.')
           }
         }
       } catch {
@@ -163,13 +129,7 @@ export function CheckoutScreen({
     }, 2500)
 
     return () => clearInterval(pollInterval)
-  }, [showUpiModal, pendingVerification, paymentSuccess, paymentDetails])
-
-  const formatTimer = (secs: number) => {
-    const mins = Math.floor(secs / 60)
-    const rem = secs % 60
-    return `${mins.toString().padStart(2, '0')}:${rem.toString().padStart(2, '0')}`
-  }
+  }, [isConfirming, paymentSuccess, paymentDetails, onPaymentConfirmed])
 
   const pricing = useMemo(() => {
     return calculateDynamicPrice({
@@ -312,236 +272,117 @@ export function CheckoutScreen({
         subtotal: data.subtotal,
         gstAmount: data.gstAmount,
         checkoutUrl: data.checkoutUrl,
-        upiIntentUrl: data.upiIntentUrl,
-        upiQrString: data.upiQrString,
         liveGateway: Boolean(data.liveGateway),
       })
 
-      if (data.gateway === 'razorpay' && data.razorpayKeyId && data.razorpayOrderId) {
-        const scriptLoaded = await loadRazorpayCheckoutScript()
-        if (!scriptLoaded || !window.Razorpay) {
-          throw new Error(
-            'Unable to load Razorpay Checkout. Please disable any ad-blocker and try again.',
-          )
-        }
-
-        const rzp = new window.Razorpay({
-          key: data.razorpayKeyId,
-          amount: data.amountPaise || Math.round(Number(data.amount) * 100),
-          currency: 'INR',
-          name: 'PixelWord',
-          description: `${resolvedCampaign?.brandName || resolvedCampaign?.name || 'Ad Slot'} · ${pricing.city}`,
-          order_id: data.razorpayOrderId,
-          prefill: {
-            name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || undefined,
-            email: user.email,
-            contact: user.phone || undefined,
-          },
-          notes: {
-            orderId: data.orderId,
-            city: pricing.city,
-          },
-          theme: {
-            color: '#6C5FE6',
-          },
-          handler: async (rzpResponse: Record<string, string>) => {
-            setIsConfirming(true)
-            setError('')
-            try {
-              const verifyRes = await fetch('/api/payments/verify', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...previewAuthorizationHeaders(),
-                },
-                credentials: 'include',
-                body: JSON.stringify({
-                  razorpay_order_id: rzpResponse.razorpay_order_id,
-                  razorpay_payment_id: rzpResponse.razorpay_payment_id,
-                  razorpay_signature: rzpResponse.razorpay_signature,
-                  orderId: data.orderId,
-                  campaignId:
-                    resolvedCampaign?.id && resolvedCampaign.id !== 'guest-draft'
-                      ? resolvedCampaign.id
-                      : undefined,
-                  slotId: resolvedCampaign?.slotId,
-                  campaignName: resolvedCampaign?.name || resolvedCampaign?.brandName,
-                  city: pricing.city,
-                  days: pricing.durationDays,
-                  ...(gstinCheck.gstin ? { gstin: gstinCheck.gstin } : {}),
-                }),
-              })
-
-              const verifyData = await verifyRes.json().catch(() => ({}))
-              if (!verifyRes.ok) {
-                throw new Error(verifyData.error || 'Payment verification failed.')
-              }
-
-              setSubmittedUtr(verifyData.utr || rzpResponse.razorpay_payment_id)
-              setPaymentDetails((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      paymentId: verifyData.paymentId || rzpResponse.razorpay_payment_id,
-                      invoiceNumber: verifyData.invoiceNumber,
-                    }
-                  : prev,
-              )
-              setPendingVerification(false)
-              setPaymentSuccess(true)
-              onPaymentConfirmed?.()
-            } catch (verifyErr) {
-              setError(
-                verifyErr instanceof Error
-                  ? verifyErr.message
-                  : 'Payment completed on Razorpay, verifying settlement...',
-              )
-            } finally {
-              setIsConfirming(false)
-            }
-          },
-          modal: {
-            ondismiss: () => {
-              setLoading(false)
-            },
-          },
-        })
-
-        rzp.on('payment.failed', (failureRes: any) => {
-          setError(
-            failureRes?.error?.description ||
-              'Payment was declined or cancelled. Please retry.',
-          )
-          setLoading(false)
-        })
-
-        rzp.open()
-        return
+      if (data.gateway !== 'razorpay' || !data.razorpayKeyId || !data.razorpayOrderId) {
+        throw new Error(
+          'Razorpay Checkout is not configured right now. Please try again shortly or contact founder@pixelword.in.',
+        )
       }
 
-      setShowManualUtr(!data.liveGateway)
-      setShowUpiModal(true)
+      const scriptLoaded = await loadRazorpayCheckoutScript()
+      if (!scriptLoaded || !window.Razorpay) {
+        throw new Error(
+          'Unable to load Razorpay Checkout. Please disable any ad-blocker and try again.',
+        )
+      }
+
+      const rzp = new window.Razorpay({
+        key: data.razorpayKeyId,
+        amount: data.amountPaise || Math.round(Number(data.amount) * 100),
+        currency: 'INR',
+        name: 'PixelWord',
+        description: `${resolvedCampaign?.brandName || resolvedCampaign?.name || 'Ad Slot'} · ${pricing.city}`,
+        order_id: data.razorpayOrderId,
+        prefill: {
+          name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || undefined,
+          email: user.email,
+          contact: user.phone || undefined,
+        },
+        notes: {
+          orderId: data.orderId,
+          city: pricing.city,
+        },
+        theme: {
+          color: '#6C5FE6',
+        },
+        handler: async (rzpResponse: Record<string, string>) => {
+          setIsConfirming(true)
+          setError('')
+          try {
+            const verifyRes = await fetch('/api/payments/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...previewAuthorizationHeaders(),
+              },
+              credentials: 'include',
+              body: JSON.stringify({
+                razorpay_order_id: rzpResponse.razorpay_order_id,
+                razorpay_payment_id: rzpResponse.razorpay_payment_id,
+                razorpay_signature: rzpResponse.razorpay_signature,
+                orderId: data.orderId,
+                campaignId:
+                  resolvedCampaign?.id && resolvedCampaign.id !== 'guest-draft'
+                    ? resolvedCampaign.id
+                    : undefined,
+                slotId: resolvedCampaign?.slotId,
+                campaignName: resolvedCampaign?.name || resolvedCampaign?.brandName,
+                city: pricing.city,
+                days: pricing.durationDays,
+                ...(gstinCheck.gstin ? { gstin: gstinCheck.gstin } : {}),
+              }),
+            })
+
+            const verifyData = await verifyRes.json().catch(() => ({}))
+            if (!verifyRes.ok) {
+              throw new Error(verifyData.error || 'Payment verification failed.')
+            }
+
+            setPaymentRef(verifyData.utr || rzpResponse.razorpay_payment_id)
+            setPaymentDetails((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    paymentId: verifyData.paymentId || rzpResponse.razorpay_payment_id,
+                    invoiceNumber: verifyData.invoiceNumber,
+                  }
+                : prev,
+            )
+            setPaymentSuccess(true)
+            onPaymentConfirmed?.()
+          } catch (verifyErr) {
+            setError(
+              verifyErr instanceof Error
+                ? verifyErr.message
+                : 'Payment completed on Razorpay, verifying settlement...',
+            )
+          } finally {
+            setIsConfirming(false)
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setLoading(false)
+          },
+        },
+      })
+
+      rzp.on('payment.failed', (failureRes: any) => {
+        setError(
+          failureRes?.error?.description ||
+            'Payment was declined or cancelled. Please retry.',
+        )
+        setLoading(false)
+      })
+
+      rzp.open()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Payment initiation failed. Please try again.')
     } finally {
       setLoading(false)
     }
-  }
-
-  const handleConfirmPayment = async () => {
-    if (!paymentDetails || isConfirming) return
-    const trimmedUtr = utrNumber.trim()
-    if (!/^\d{12}$/.test(trimmedUtr) || /^(\d)\1{11}$/.test(trimmedUtr) || trimmedUtr === '123456789012') {
-      setError('Please complete the UPI payment first and enter the valid 12-digit UTR / Reference number from your payment app.')
-      return
-    }
-
-    const gstinCheck = validateIndianGstin(gstin)
-    if (!gstinCheck.valid) {
-      setGstinError(gstinCheck.error || 'Invalid GSTIN format.')
-      return
-    }
-
-    setIsConfirming(true)
-    setError('')
-    try {
-      const res = await fetch('/api/payments/confirm', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...previewAuthorizationHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          paymentId: paymentDetails.paymentId,
-          orderId: paymentDetails.orderId,
-          utr: trimmedUtr,
-          amount: paymentDetails.amount,
-          subtotal: paymentDetails.subtotal,
-          gstAmount: paymentDetails.gstAmount,
-          campaignId: campaign?.id && campaign.id !== 'guest-draft' ? campaign.id : undefined,
-          slotId: campaign?.slotId,
-          campaignName: campaign?.name || campaign?.brandName,
-          city: campaign?.city,
-          days: campaign?.durationDays,
-          ...(gstinCheck.gstin ? { gstin: gstinCheck.gstin } : {}),
-        }),
-      })
-
-      const data = await res.json()
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to verify payment.')
-      }
-
-      setShowUpiModal(false)
-      if (data.status === 'success') {
-        setPendingVerification(false)
-        setPaymentSuccess(true)
-        onPaymentConfirmed?.()
-      } else {
-        setSubmittedUtr(data.utr || trimmedUtr)
-        setPendingVerification(true)
-        onPaymentConfirmed?.()
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to submit UTR. Please check your 12-digit reference number.')
-    } finally {
-      setIsConfirming(false)
-    }
-  }
-
-  if (pendingVerification) {
-    return (
-      <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-3xl border border-amber-500/25 bg-card p-8 shadow-xl text-center space-y-5">
-          <div className="w-16 h-16 rounded-2xl bg-amber-500/15 text-amber-600 flex items-center justify-center mx-auto">
-            <Clock size={34} />
-          </div>
-          <h2 className="font-['Outfit'] font-black text-2xl text-foreground">
-            UTR Submitted — Pending Verification
-          </h2>
-          <p className="text-sm text-muted-foreground font-['Inter'] leading-relaxed">
-            Your UPI transaction reference for{' '}
-            <span className="font-semibold text-foreground">
-              {campaign?.brandName || 'your campaign'}
-            </span>{' '}
-            has been logged. Your ad stays in <strong>Draft</strong> and will go live automatically as soon as bank receipt is confirmed.
-          </p>
-          <div className="rounded-xl border border-black/6 bg-[#EDF0F8] p-4 text-xs font-['JetBrains_Mono'] space-y-1.5 text-left">
-            <div>
-              Order ID: <span className="text-foreground font-semibold">{paymentDetails?.orderId}</span>
-            </div>
-            <div>
-              Submitted UTR: <span className="text-foreground font-semibold">{submittedUtr}</span>
-            </div>
-            <div>
-              Amount: <span className="text-foreground font-semibold">₹{paymentDetails?.amount?.toLocaleString()}</span>
-            </div>
-            <div>
-              Status: <span className="text-amber-600 font-semibold">Pending Bank Settlement Check</span>
-            </div>
-          </div>
-          <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground font-['Inter']">
-            <Loader2 size={13} className="animate-spin text-[#6C5FE6]" />
-            <span>Auto-checking confirmation status...</span>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            <PrimaryBtn className="flex-1 justify-center" onClick={() => onNavigate('dashboard')}>
-              Track in Dashboard <ArrowRight size={16} />
-            </PrimaryBtn>
-            <GhostBtn
-              className="flex-1 justify-center"
-              onClick={() => {
-                setPendingVerification(false)
-                setShowUpiModal(true)
-              }}
-            >
-              Update UTR
-            </GhostBtn>
-          </div>
-        </div>
-      </div>
-    )
   }
 
   if (paymentSuccess) {
@@ -631,10 +472,10 @@ export function CheckoutScreen({
                   <span className="text-muted-foreground">City &amp; Duration:</span>
                   <span className="font-semibold text-foreground">{pricing.city} · {pricing.durationDays} Days</span>
                 </div>
-                {utrNumber && (
+                {paymentRef && (
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">12-Digit UPI UTR:</span>
-                    <span className="font-['JetBrains_Mono'] font-semibold text-foreground">{utrNumber}</span>
+                    <span className="text-muted-foreground">Payment / UTR Ref:</span>
+                    <span className="font-['JetBrains_Mono'] font-semibold text-foreground">{paymentRef}</span>
                   </div>
                 )}
                 <div className="border-t border-black/8 pt-2 mt-2 flex justify-between">
@@ -669,7 +510,7 @@ export function CheckoutScreen({
                       city: pricing.city,
                       dimensions: pricing.dimensions,
                       durationDays: pricing.durationDays,
-                      utr: utrNumber || submittedUtr || undefined,
+                      utr: paymentRef || paymentDetails?.paymentId || undefined,
                       subtotalDisplay: `₹${(paymentDetails?.subtotal ?? pricing.subtotal).toLocaleString('en-IN')}`,
                       gstDisplay: `₹${(paymentDetails?.gstAmount ?? pricing.gstAmount).toLocaleString('en-IN')}`,
                       totalDisplay: `₹${(paymentDetails?.amount ?? pricing.totalAmount).toLocaleString('en-IN')}`,
@@ -1037,16 +878,6 @@ export function CheckoutScreen({
               )}
             </PrimaryBtn>
 
-            {paymentDetails && paymentDetails.gateway !== 'razorpay' && (
-              <button
-                type="button"
-                onClick={() => setShowUpiModal(true)}
-                className="w-full py-2.5 rounded-xl bg-[#00A882]/10 hover:bg-[#00A882]/20 border border-[#00A882]/30 text-[#00A882] text-xs font-['Outfit'] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-              >
-                <QrCode size={14} /> Reopen UPI QR / Confirm Settlement (Order: {paymentDetails.orderId})
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => (onBack ? onBack() : onNavigate('create-ad'))}
@@ -1064,188 +895,6 @@ export function CheckoutScreen({
           </div>
         </div>
       </div>
-
-      {/* Interactive UPI QR Modal */}
-      {showUpiModal && paymentDetails && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4">
-          <div className="bg-card border border-black/10 rounded-3xl max-w-md w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl relative animate-in fade-in zoom-in-95 duration-200">
-            <button
-              onClick={() => setShowUpiModal(false)}
-              className="absolute top-4 right-4 sm:top-5 sm:right-5 text-muted-foreground hover:text-foreground p-1 rounded-lg"
-              aria-label="Close UPI payment modal"
-            >
-              <X size={20} />
-            </button>
-
-            {/* Modal Header */}
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-[#6C5FE6]/10 flex items-center justify-center text-[#6C5FE6] shrink-0">
-                <QrCode size={22} />
-              </div>
-              <div>
-                <h3 className="font-['Outfit'] font-bold text-base sm:text-lg text-foreground">
-                  Scan & Pay via Any UPI App
-                </h3>
-                <div className="flex items-center gap-2 text-xs text-muted-foreground font-['JetBrains_Mono']">
-                  <span>Order: {paymentDetails.orderId}</span>
-                  <span>•</span>
-                  <span className="flex items-center gap-1 text-amber-600 font-semibold">
-                    <Clock size={12} /> {formatTimer(countdown)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Dynamic UPI QR Code (Standard NPCI compliant format compatible with all UPI apps) */}
-            {(() => {
-              const formattedAm = Number(paymentDetails.amount).toFixed(2)
-              const cleanUpiString = `upi://pay?pa=rafimmedia-1@oksbi&pn=PixelWord&am=${formattedAm}&cu=INR&tr=${encodeURIComponent(paymentDetails.orderId)}&tn=${encodeURIComponent(`PixelWord-${paymentDetails.orderId}`)}`
-              return (
-                <div className="my-3 sm:my-4 p-4 rounded-2xl bg-[#F8FAFC] border border-black/8 flex flex-col items-center justify-center text-center">
-                  <div className="w-48 h-48 bg-white p-2.5 rounded-xl shadow-sm border border-black/5 flex items-center justify-center">
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(cleanUpiString)}`}
-                      alt="Scan to Pay via UPI"
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground font-['Inter'] mt-2.5">
-                    Scan with <span className="font-semibold text-foreground">Google Pay, PhonePe, Paytm, BHIM</span> or any bank app
-                  </p>
-                  <div className="mt-1.5 text-2xl font-black font-['Outfit'] text-[#6C5FE6]">
-                    ₹{paymentDetails.amount.toLocaleString()}
-                  </div>
-                  <div className="flex items-center justify-center gap-2 text-xs font-['JetBrains_Mono'] mt-2 bg-white px-3 py-1.5 rounded-lg border border-black/8 shadow-sm">
-                    <span>UPI ID: <strong className="text-foreground">rafimmedia-1@oksbi</strong></span>
-                    <button
-                      type="button"
-                      onClick={copyVpa}
-                      className="flex items-center gap-1 text-[11px] font-['Outfit'] font-semibold text-[#6C5FE6] hover:text-[#5B4ED5] cursor-pointer ml-1"
-                    >
-                      {copiedVpa ? <Check size={13} className="text-[#00A882]" /> : <Copy size={13} />}
-                      <span>{copiedVpa ? 'Copied!' : 'Copy'}</span>
-                    </button>
-                  </div>
-
-                  {/* Direct Mobile UPI Intent Buttons */}
-                  <div className="w-full space-y-1.5 mt-4 pt-3 border-t border-black/8">
-                    <div className="text-xs font-['Outfit'] font-semibold text-muted-foreground text-left">
-                      On mobile? Tap your UPI app to pay directly:
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <a
-                        href={cleanUpiString}
-                        className="p-2 rounded-xl border border-black/8 bg-card hover:bg-slate-50 text-center flex flex-col items-center gap-0.5 transition-all cursor-pointer"
-                      >
-                        <Smartphone size={16} className="text-[#4285F4]" />
-                        <span className="text-[11px] font-['Outfit'] font-bold text-foreground">GPay</span>
-                      </a>
-                      <a
-                        href={cleanUpiString}
-                        className="p-2 rounded-xl border border-black/8 bg-card hover:bg-slate-50 text-center flex flex-col items-center gap-0.5 transition-all cursor-pointer"
-                      >
-                        <Smartphone size={16} className="text-[#5F259F]" />
-                        <span className="text-[11px] font-['Outfit'] font-bold text-foreground">PhonePe</span>
-                      </a>
-                      <a
-                        href={cleanUpiString}
-                        className="p-2 rounded-xl border border-black/8 bg-card hover:bg-slate-50 text-center flex flex-col items-center gap-0.5 transition-all cursor-pointer"
-                      >
-                        <Smartphone size={16} className="text-[#00BAF2]" />
-                        <span className="text-[11px] font-['Outfit'] font-bold text-foreground">Paytm</span>
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              )
-            })()}
-
-            {error && (
-              <div className="p-3 mb-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-500 font-['Inter'] flex items-center gap-2">
-                <AlertTriangle size={14} className="shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {/* Live auto-verification status bar */}
-            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-[#00A882]/8 border border-[#00A882]/20 px-3 py-2 text-[11px] font-['Outfit'] text-[#007A5E]">
-              <span className="flex items-center gap-2 font-semibold">
-                <Loader2 size={13} className="animate-spin shrink-0" />
-                Waiting for payment — QR closes automatically once settled
-              </span>
-            </div>
-
-            {paymentDetails.liveGateway && paymentDetails.checkoutUrl && (
-              <a
-                href={paymentDetails.checkoutUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mb-3 w-full py-2.5 px-4 rounded-xl bg-[#00A882] hover:bg-[#009472] text-white text-xs font-['Outfit'] font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
-              >
-                Open Instant Auto-Verify Portal <ExternalLink size={14} />
-              </a>
-            )}
-
-            {/* 12-Digit UTR Verification Fallback */}
-            {paymentDetails.liveGateway && !showManualUtr ? (
-              <button
-                type="button"
-                onClick={() => setShowManualUtr(true)}
-                className="w-full py-2 text-center text-[11px] font-['Outfit'] font-semibold text-muted-foreground hover:text-[#6C5FE6] cursor-pointer"
-              >
-                Already paid and want to submit 12-digit UTR manually?
-              </button>
-            ) : (
-            <div className="p-3.5 rounded-2xl bg-[#6C5FE6]/6 border border-[#6C5FE6]/20 space-y-3 mb-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-['Outfit'] font-bold text-foreground">
-                  {paymentDetails.liveGateway ? 'Optional: Enter 12-Digit UPI UTR' : 'Step 2: Enter 12-Digit UPI UTR Number'}
-                </span>
-                <span className="text-[10px] text-[#6C5FE6] font-semibold font-['JetBrains_Mono']">
-                  Required After Paying
-                </span>
-              </div>
-
-              <p className="text-[11px] text-muted-foreground font-['Inter'] leading-relaxed">
-                After transferring ₹{paymentDetails.amount.toLocaleString()} via GPay, PhonePe, Paytm, or BHIM, paste the <strong>12-digit UTR / UPI Reference ID</strong> from your receipt to submit for verification.
-              </p>
-
-              <div className="space-y-2.5">
-                <input
-                  value={utrNumber}
-                  onChange={(e) => setUtrNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                  inputMode="numeric"
-                  maxLength={12}
-                  placeholder="Enter 12-digit UPI UTR (e.g. 433612345678)"
-                  className="w-full bg-white border border-black/10 rounded-xl px-3.5 py-2.5 text-sm font-['JetBrains_Mono'] text-foreground placeholder-muted-foreground focus:outline-none focus:border-[#6C5FE6]"
-                />
-                <button
-                  onClick={() => handleConfirmPayment()}
-                  disabled={isConfirming || utrNumber.trim().length !== 12}
-                  className="w-full py-3 rounded-xl bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white text-sm font-['Outfit'] font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#6C5FE6]/20 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isConfirming ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin" /> Submitting UTR for Verification...
-                    </>
-                  ) : (
-                    <>
-                      <ShieldCheck size={16} /> Submit 12-Digit UTR for Verification
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-            )}
-
-            {/* Status indicator */}
-            <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground font-['Inter'] py-1">
-              <Loader2 size={13} className="animate-spin text-[#6C5FE6]" />
-              <span>Listening for gateway settlement or enter 12-digit UTR above...</span>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

@@ -191,9 +191,9 @@ export const PIXELWORD_FAQS: FaqItem[] = [
       'All creatives pass automated image validation and moderation checks against restricted categories (illegal products, gambling, adult content, misleading financial claims, or copyright infringement). You can review and update your campaign details from your Dashboard or request a live creative/CTA swap via founder@pixelword.in without losing active days.',
   },
   {
-    question: 'What happens if my UPI payment succeeds but the ad does not activate?',
+    question: 'What happens if my payment succeeds but the ad does not activate?',
     answer:
-      'Once you transfer via GPay, PhonePe, Paytm, or BHIM and submit your 12-digit UTR, your slot is held in verification. If activation does not complete automatically within 4 business hours, email your Order ID and UTR to founder@pixelword.in—our team will immediately activate your full paid duration or process a 100% UPI refund within 5–7 business days.',
+      'PixelWord processes payments through Razorpay Checkout with instant automated verification. If your account is debited and your ad does not activate automatically, email your Order ID and Razorpay Payment ID to founder@pixelword.in—our team will immediately activate your full paid duration or process a 100% refund within 5–7 business days.',
   },
   {
     question: 'Which Indian cities are available on PixelWord?',

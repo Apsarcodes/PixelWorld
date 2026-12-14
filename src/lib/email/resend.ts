@@ -4,7 +4,7 @@
  * Dedicated sender identities on verified pixelword.in domain:
  * - welcome@pixelword.in       : Signup welcome & login security alerts
  * - security@pixelword.in      : Password reset OTPs & password changed confirmations
- * - billing@pixelword.in       : Booking UTR receipts, GST tax invoices, payment rejections & refunds
+ * - billing@pixelword.in       : Razorpay GST tax invoices, payment rejections & refunds
  * - notifications@pixelword.in : Moderation updates, campaign deletion, and expiry reminders
  *
  * Uses Resend REST API with automatic fallback to onboarding@resend.dev
@@ -318,66 +318,7 @@ export async function sendPasswordChangedEmail(params: { to: string; firstName?:
 }
 
 /**
- * 5. Ad Booking Pending Verification Receipt (Issued upon UTR Submission)
- */
-export async function sendPaymentPendingReceiptEmail(params: {
-  to: string
-  customerName: string
-  orderId: string
-  utr: string
-  campaignName: string
-  city: string
-  days: number
-  subtotal: number
-  gstAmount: number
-  totalAmount: number
-  gstin?: string
-}) {
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://pixelword.in'
-  const rows: Array<[string, string]> = [
-    ['Order Reference', params.orderId],
-    ['Submitted 12-Digit UTR', params.utr],
-    ['Campaign', params.campaignName],
-    ['Target City', `${params.city} (${params.days} Days)`],
-    ['Taxable Base Amount', `₹${params.subtotal.toLocaleString('en-IN')}`],
-    ['GST (18%)', `₹${params.gstAmount.toLocaleString('en-IN')}`],
-    ['Total Amount Submitted', `₹${params.totalAmount.toLocaleString('en-IN')}`],
-  ]
-  if (params.gstin) rows.splice(4, 0, ['Buyer GSTIN (ITC)', params.gstin])
-
-  const html = wrapEmailLayout({
-    badge: 'Booking Receipt • Pending Bank Check',
-    heading: 'UPI UTR Received',
-    subheading: 'Your slot is held while bank settlement verification completes.',
-    accentGradient: 'linear-gradient(135deg, #D97706, #B45309)',
-    bodyHtml: `
-      <p style="font-size: 14px; color: #334155; line-height: 1.6; margin-top: 0;">
-        Hi <strong>${esc(params.customerName)}</strong>,
-      </p>
-      <p style="font-size: 14px; color: #475569; line-height: 1.6;">
-        We received your 12-digit UPI UTR reference for <strong>${esc(params.campaignName)}</strong>. As soon as settlement matches in our bank ledger, your campaign goes live automatically and your official PAID GST Tax Invoice will be sent.
-      </p>
-      ${detailsTable(rows)}
-      <p style="font-size: 12px; color: #64748b; line-height: 1.6;">
-        If activation takes longer than 4 business hours, reply to this email or write to <strong>founder@pixelword.in</strong> with your Order ID &amp; UTR.
-      </p>`,
-    ctaLabel: 'Track Booking in Dashboard →',
-    ctaUrl: `${siteUrl}/?screen=dashboard`,
-    recipientEmail: params.to,
-    supportEmail: 'founder@pixelword.in',
-  })
-
-  return sendEmail({
-    to: params.to,
-    subject: `Booking Receipt (${params.orderId}) — UTR Pending Verification | PixelWord`,
-    html,
-    from: SENDERS.billing,
-    replyTo: 'founder@pixelword.in',
-  })
-}
-
-/**
- * 6. Official Order Confirmation & 18% GST Tax Invoice Email
+ * 5. Official Order Confirmation & 18% GST Tax Invoice Email
  */
 export async function sendOrderConfirmationEmail(params: {
   to: string
@@ -401,7 +342,7 @@ export async function sendOrderConfirmationEmail(params: {
     ['Target City', params.city],
     ['Duration', `${params.days} Days`],
   ]
-  if (params.utr) rows.push(['UPI UTR / Reference', params.utr])
+  if (params.utr) rows.push(['Payment / UTR Reference', params.utr])
   if (params.gstin) rows.push(['Buyer GSTIN (ITC)', params.gstin])
   rows.push(['Taxable Base Amount', `₹${params.subtotal.toLocaleString('en-IN')}`])
   rows.push(['GST (18% Govt. Tax)', `₹${params.gstAmount.toLocaleString('en-IN')}`])
@@ -417,7 +358,7 @@ export async function sendOrderConfirmationEmail(params: {
         Hi <strong>${esc(params.customerName)}</strong>,
       </p>
       <p style="font-size: 14px; color: #475569; line-height: 1.6;">
-        Your UPI payment has been verified and your ad space is now <strong>LIVE</strong> on the <strong>${esc(params.city)}</strong> canvas. You can also download a printable A4 GST Tax Invoice PDF anytime from your Dashboard.
+        Your payment has been verified and your ad space is now <strong>LIVE</strong> on the <strong>${esc(params.city)}</strong> canvas. You can also download a printable A4 GST Tax Invoice PDF anytime from your Dashboard.
       </p>
       ${detailsTable(rows)}`,
     ctaLabel: 'View Live on Canvas →',
@@ -436,7 +377,7 @@ export async function sendOrderConfirmationEmail(params: {
 }
 
 /**
- * 7. Payment Verification Rejected Alert
+ * 6. Payment Verification Rejected Alert
  */
 export async function sendPaymentRejectedEmail(params: {
   to: string
@@ -449,7 +390,7 @@ export async function sendPaymentRejectedEmail(params: {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://pixelword.in'
   const html = wrapEmailLayout({
     badge: 'Payment Action Required',
-    heading: 'UPI Transaction Could Not Be Verified',
+    heading: 'Payment Could Not Be Verified',
     subheading: `Reference #${params.paymentId}`,
     accentGradient: 'linear-gradient(135deg, #DC2626, #991B1B)',
     bodyHtml: `
@@ -457,16 +398,16 @@ export async function sendPaymentRejectedEmail(params: {
         Hi <strong>${esc(params.customerName)}</strong>,
       </p>
       <p style="font-size: 14px; color: #475569; line-height: 1.6;">
-        We could not match your submitted UPI reference in our bank settlement ledger, so the held slot has been released and your campaign remains in Draft.
+        We could not confirm gateway settlement for this payment reference, so the held slot has been released and your campaign remains in Draft.
       </p>
       ${detailsTable([
         ['Payment ID', params.paymentId],
-        ['Submitted UTR', params.utr || '—'],
+        ['Gateway / UTR Ref', params.utr || '—'],
         ['Amount', `₹${params.amount.toLocaleString('en-IN')}`],
-        ['Note', params.reason || 'UTR could not be matched with settlement.'],
+        ['Note', params.reason || 'Payment settlement could not be confirmed.'],
       ])}
       <p style="font-size: 13px; color: #64748b; line-height: 1.6;">
-        If your bank was debited, reply to this email with your payment screenshot or email <strong>founder@pixelword.in</strong> for immediate manual review.
+        If your account was debited, reply to this email with your Razorpay receipt or email <strong>founder@pixelword.in</strong> for immediate review.
       </p>`,
     ctaLabel: 'Review Booking in Dashboard',
     ctaUrl: `${siteUrl}/?screen=dashboard`,
@@ -476,7 +417,7 @@ export async function sendPaymentRejectedEmail(params: {
 
   return sendEmail({
     to: params.to,
-    subject: `Action Needed: UPI Verification Update (${params.paymentId}) — PixelWord`,
+    subject: `Action Needed: Payment Verification Update (${params.paymentId}) — PixelWord`,
     html,
     from: SENDERS.billing,
     replyTo: 'founder@pixelword.in',

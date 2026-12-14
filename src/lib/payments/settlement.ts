@@ -2,41 +2,6 @@ import type { Payload } from 'payload'
 import { sendOrderConfirmationEmail } from '@/lib/email/resend'
 import { isRazorpayConfigured } from './razorpay-provider'
 
-const INVALID_UTRS = new Set([
-  '000000000000',
-  '111111111111',
-  '222222222222',
-  '333333333333',
-  '444444444444',
-  '555555555555',
-  '666666666666',
-  '777777777777',
-  '888888888888',
-  '999999999999',
-  '123456789012',
-  '012345678901',
-  '987654321098',
-])
-
-export function validateUpiUtr(rawUtr: unknown): { valid: boolean; utr: string; error?: string } {
-  const utr = String(rawUtr ?? '').trim()
-  if (!/^\d{12}$/.test(utr)) {
-    return {
-      valid: false,
-      utr,
-      error: 'Please enter a valid 12-digit numeric UPI UTR / Reference number from your payment app.',
-    }
-  }
-  if (/^(\d)\1{11}$/.test(utr) || INVALID_UTRS.has(utr)) {
-    return {
-      valid: false,
-      utr,
-      error: 'Please enter the genuine 12-digit UTR number from your bank or UPI transaction receipt.',
-    }
-  }
-  return { valid: true, utr }
-}
-
 export function isLiveExternalGatewayConfigured(): boolean {
   if (isRazorpayConfigured()) return true
   const url = process.env.YOUPI_API_URL || process.env.PAYMENT_API_URL

@@ -49,18 +49,18 @@ export default function RefundPolicyPage() {
 
         <section className="space-y-3 text-sm font-['Inter'] text-muted-foreground leading-relaxed">
           <h2 className="font-['Outfit'] font-bold text-lg text-foreground">
-            1. If UPI Money Was Debited But Your Ad Did Not Activate
+            1. If Money Was Debited But Your Ad Did Not Activate
           </h2>
           <p>
-            If your UPI app (Google Pay, PhonePe, Paytm, or BHIM) shows a successful debit and you submitted your 12-digit UTR number, your slot is held in <strong>Pending Bank Verification</strong> while reconciliation completes:
+            All PixelWord payments are processed automatically via <strong>Razorpay Checkout</strong> (UPI QR/Intent, Cards, and NetBanking). Once Razorpay confirms settlement, your ad goes live immediately:
           </p>
           <ul className="list-disc pl-5 space-y-1.5">
-            <li>If the ad does not go live automatically within <strong>4 business hours</strong>, email your Order ID and 12-digit UTR to{' '}
+            <li>If your bank/UPI app was debited and your campaign does not activate within a few minutes, email your Order ID and Razorpay Payment ID to{' '}
               <a href="mailto:founder@pixelword.in" className="text-[#6C5FE6] font-semibold hover:underline">
                 founder@pixelword.in
               </a>.</li>
-            <li>Our team will verify bank settlement immediately and either activate your full booked campaign duration (starting from activation time, so you lose zero paid days) or issue a <strong>100% refund</strong>.</li>
-            <li>Duplicate payments or accidental double-debits for the same Order ID are refunded 100% upon UTR verification.</li>
+            <li>Our team will verify the Razorpay settlement immediately and either activate your full booked campaign duration (starting from activation time, so you lose zero paid days) or issue a <strong>100% refund</strong>.</li>
+            <li>Duplicate payments or accidental double-debits for the same Order ID are refunded 100% automatically via Razorpay.</li>
           </ul>
         </section>
 

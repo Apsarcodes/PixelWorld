@@ -55,7 +55,7 @@ export default function PrivacyPolicyPage() {
           <ul className="list-disc pl-5 space-y-1.5">
             <li><strong>Account Details:</strong> Name, email address, phone number, and optional company name provided during registration or profile updates.</li>
             <li><strong>Campaign Assets:</strong> Uploaded ad creatives (JPG, PNG, GIF, or WebP), headline, description, call-to-action links, and target city/slot metadata.</li>
-            <li><strong>Payment & Tax Billing Metadata:</strong> 12-digit UPI UTR / transaction reference numbers, order IDs, payment settlement status, and optional 15-character Business GSTIN submitted for GST Input Tax Credit (ITC) invoicing. PixelWord does not store bank account passwords, UPI PINs, or card CVVs.</li>
+            <li><strong>Payment & Tax Billing Metadata:</strong> Razorpay payment/order IDs, transaction reference numbers, payment settlement status, and optional 15-character Business GSTIN submitted for GST Input Tax Credit (ITC) invoicing. PixelWord does not store bank account passwords, UPI PINs, or card CVVs.</li>
             <li><strong>Canvas Analytics Events:</strong> Non-invasive campaign impression and CTA interaction counts used to generate real-time advertiser performance dashboards.</li>
           </ul>
         </section>
@@ -64,8 +64,8 @@ export default function PrivacyPolicyPage() {
           <h2 className="font-['Outfit'] font-bold text-lg text-foreground">2. How We Use Your Data</h2>
           <ul className="list-disc pl-5 space-y-1.5">
             <li>To publish, moderate, and display active advertisements on the selected city canvas grid.</li>
-            <li>To verify UPI settlements, issue 18% GST tax invoices, and email booking confirmations or OTP reset codes via transactional email.</li>
-            <li>To prevent fraudulent UTR submissions, enforce slot reservations cleanly, and respond to customer support requests.</li>
+            <li>To verify Razorpay settlements, issue 18% GST tax invoices, and email booking confirmations or OTP reset codes via transactional email.</li>
+            <li>To prevent fraudulent payment activity, enforce slot reservations cleanly, and respond to customer support requests.</li>
           </ul>
         </section>
 
