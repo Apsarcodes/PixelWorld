@@ -24,6 +24,7 @@ export async function sweepExpiredCampaignsAndSlots(payload: Payload): Promise<v
 
     const expiredCampaigns = await payload.find({
       collection: 'campaigns',
+      draft: false,
       where: {
         and: [{ _status: { equals: 'published' } }, { endsAt: { less_than_equal: nowIso } }],
       },
@@ -33,7 +34,7 @@ export async function sweepExpiredCampaignsAndSlots(payload: Payload): Promise<v
     })
 
     for (const camp of expiredCampaigns.docs as any[]) {
-      if (!camp?.id) continue
+      if (!camp?.id || !camp?.endsAt || !isCampaignExpired(camp)) continue
       await payload
         .update({
           collection: 'campaigns',

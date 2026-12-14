@@ -34,7 +34,8 @@ export async function GET(request: Request) {
 
     const [
       usersResult,
-      allCampaigns,
+      liveCampaignsRes,
+      draftCampaignsRes,
       paymentsResult,
       slotsResult,
       citiesResult,
@@ -42,6 +43,14 @@ export async function GET(request: Request) {
       recentAuditResult,
     ] = await Promise.all([
       payload.find({ collection: 'users', limit: 100, overrideAccess: true, sort: '-createdAt' }),
+      payload.find({
+        collection: 'campaigns',
+        draft: false,
+        limit: 100,
+        overrideAccess: true,
+        depth: 1,
+        sort: '-createdAt',
+      }),
       payload.find({
         collection: 'campaigns',
         draft: true,
@@ -97,9 +106,18 @@ export async function GET(request: Request) {
       createdAt: u.createdAt,
     }))
 
-    const validCampaignDocs = allCampaigns.docs.filter(
-      (c: any) => c?.id !== null && c?.id !== undefined,
-    )
+    // Merge authoritative campaigns table (`draft: false`) with draft-only rows from `_campaigns_v`
+    const mergedCampaignsById = new Map<string, any>()
+    for (const c of draftCampaignsRes.docs as any[]) {
+      if (c?.id !== null && c?.id !== undefined) mergedCampaignsById.set(String(c.id), c)
+    }
+    for (const c of liveCampaignsRes.docs as any[]) {
+      if (c?.id !== null && c?.id !== undefined) {
+        const prev = mergedCampaignsById.get(String(c.id))
+        mergedCampaignsById.set(String(c.id), { ...prev, ...c })
+      }
+    }
+    const validCampaignDocs = Array.from(mergedCampaignsById.values())
     const totalCampaigns = validCampaignDocs.length
 
     // Real impressions and clicks per campaign (exclude any admin view/click events)

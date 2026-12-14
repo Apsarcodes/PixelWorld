@@ -4,6 +4,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { sanitizeString } from '@/lib/security'
 import { isOwnerEmail } from '@/constants/auth'
 import { sendCampaignModerationEmail } from '@/lib/email/resend'
+import { isCampaignExpired } from '@/lib/campaigns/expiry'
 
 function checkIsAdmin(user: any): boolean {
   if (!user) return false
@@ -26,7 +27,17 @@ export async function GET(request: Request) {
     }
 
     const payload = await getPayloadClient()
-    const [directDrafts, versionDrafts] = await Promise.all([
+    const [publishedRes, directDrafts, versionDrafts] = await Promise.all([
+      payload.find({
+        collection: 'campaigns',
+        draft: false,
+        where: {
+          _status: { equals: 'published' },
+        },
+        limit: 200,
+        depth: 0,
+        overrideAccess: true,
+      }),
       payload.find({
         collection: 'campaigns',
         draft: false,
@@ -51,15 +62,22 @@ export async function GET(request: Request) {
       }),
     ])
 
-    // Deduplicate by valid non-null parent campaign ID (skip orphaned version rows where id/parent is null)
+    // Never show already-published (live) campaigns in the Moderation Queue
+    const livePublishedIds = new Set(
+      (publishedRes.docs as any[])
+        .filter((c) => c?.id !== null && c?.id !== undefined && !isCampaignExpired(c))
+        .map((c) => String(c.id)),
+    )
+
+    // Deduplicate by valid non-null parent campaign ID
     const byId = new Map<string, any>()
     for (const c of directDrafts.docs as any[]) {
-      if (c?.id !== null && c?.id !== undefined) {
+      if (c?.id !== null && c?.id !== undefined && !livePublishedIds.has(String(c.id))) {
         byId.set(String(c.id), c)
       }
     }
     for (const c of versionDrafts.docs as any[]) {
-      if (c?.id !== null && c?.id !== undefined) {
+      if (c?.id !== null && c?.id !== undefined && !livePublishedIds.has(String(c.id))) {
         const existing = byId.get(String(c.id))
         byId.set(String(c.id), {
           ...existing,
@@ -179,6 +197,7 @@ export async function POST(request: Request) {
     }
 
     // Prevent publishing an unpaid / ₹0 settlement campaign via moderation
+    let paidPaymentDoc: any = null
     if (action === 'approve') {
       const paidRes = await payload.find({
         collection: 'payments' as any,
@@ -192,10 +211,8 @@ export async function POST(request: Request) {
         depth: 0,
         overrideAccess: true,
       })
-      const hasPaidSettlement = (paidRes.docs as any[]).some(
-        (p) => (Number(p.amount) || 0) > 0,
-      )
-      if (!hasPaidSettlement) {
+      paidPaymentDoc = (paidRes.docs as any[]).find((p) => (Number(p.amount) || 0) > 0) || null
+      if (!paidPaymentDoc) {
         return Response.json(
           {
             error:
@@ -220,13 +237,37 @@ export async function POST(request: Request) {
       overrideAccess: true,
     }).catch(() => {})
 
-    // 2. Update campaign
+    // 2. Update campaign (preserve valid window or issue fresh durationDays*24h window when approving)
+    let updateData: Record<string, unknown> = {
+      _status: statusMap[action],
+    }
+    if (action === 'approve') {
+      const payMeta = (paidPaymentDoc?.metadata || {}) as Record<string, any>
+      const durationDays = Math.max(1, Number(payMeta.days || payMeta.durationDays) || 1)
+      if (!campaignDoc.endsAt || isCampaignExpired(campaignDoc)) {
+        const nowMs = Date.now()
+        updateData.startsAt = new Date(nowMs).toISOString()
+        updateData.endsAt = new Date(nowMs + durationDays * 24 * 60 * 60 * 1000).toISOString()
+      } else {
+        updateData.startsAt = campaignDoc.startsAt
+        updateData.endsAt = campaignDoc.endsAt
+      }
+      if (payMeta.slotId) {
+        await payload
+          .update({
+            collection: 'inventory-slots' as any,
+            id: payMeta.slotId,
+            data: { status: 'occupied', activeCampaign: campaignId },
+            overrideAccess: true,
+          })
+          .catch(() => {})
+      }
+    }
+
     const updatedCampaign = await payload.update({
       collection: 'campaigns',
       id: campaignId,
-      data: {
-        _status: statusMap[action] as any,
-      },
+      data: updateData as any,
       overrideAccess: true,
     })
 
