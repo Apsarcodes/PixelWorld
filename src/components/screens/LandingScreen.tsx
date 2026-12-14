@@ -733,7 +733,16 @@ export function LandingScreen({
                   key={city.slug}
                   type="button"
                   onClick={() => {
-                    const target = `/canvas?city=${city.slug}&size=${cityPickerPlan.size}&duration=${cityPickerPlan.duration}`
+                    try {
+                      sessionStorage.setItem(
+                        'pixelworld_canvas_preset',
+                        JSON.stringify({
+                          size: cityPickerPlan.size,
+                          duration: cityPickerPlan.duration,
+                        }),
+                      )
+                    } catch {}
+                    const target = `/canvas/${encodeURIComponent(city.slug)}`
                     setCityPickerPlan(null)
                     router.push(target)
                   }}

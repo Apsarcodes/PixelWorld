@@ -16,6 +16,32 @@ const SCREEN_TO_PATH: Record<string, string> = {
   'admin-mod': '/admin-mod',
 }
 
+const ADMIN_TABS = new Set([
+  'overview',
+  'users',
+  'advertisers',
+  'campaigns',
+  'ads',
+  'locations',
+  'payments',
+  'pricing',
+  'analytics',
+  'audit',
+  'settings',
+])
+
+const DASHBOARD_TABS = new Set([
+  'overview',
+  'campaigns',
+  'spaces',
+  'creatives',
+  'analytics',
+  'payments',
+  'notifications',
+  'profile',
+  'settings',
+])
+
 export function middleware(request: NextRequest) {
   const rawHost =
     request.headers.get('x-forwarded-host') || request.headers.get('host') || ''
@@ -28,31 +54,58 @@ export function middleware(request: NextRequest) {
   if (!isAdminHost) {
     const isPublicProdHost = hostname === 'pixelword.in' || hostname === 'www.pixelword.in'
     const requestedScreen = searchParams.get('screen') || ''
+    const queryCity = searchParams.get('city')?.toLowerCase().trim() || ''
+    const queryTab = searchParams.get('tab')?.toLowerCase().trim() || ''
 
     if (
       isPublicProdHost &&
       (pathname === '/admin-portal' ||
         pathname === '/admin-canvas' ||
+        pathname.startsWith('/admin-canvas/') ||
         pathname === '/admin-mod' ||
         pathname === '/admin-profile' ||
         requestedScreen.startsWith('admin'))
     ) {
-      const adminSubPath =
-        requestedScreen === 'admin-canvas' || pathname === '/admin-canvas'
-          ? '/admin-canvas'
-          : requestedScreen === 'admin-mod' || pathname === '/admin-mod'
-            ? '/admin-mod'
-            : pathname === '/admin-profile'
-              ? '/profile'
-              : '/'
+      let adminSubPath = '/'
+      if (requestedScreen === 'admin-canvas' || pathname.startsWith('/admin-canvas')) {
+        const subCity = pathname.startsWith('/admin-canvas/')
+          ? pathname.slice('/admin-canvas/'.length)
+          : queryCity
+        adminSubPath = subCity ? `/admin-canvas/${encodeURIComponent(subCity)}` : '/admin-canvas'
+      } else if (requestedScreen === 'admin-mod' || pathname === '/admin-mod') {
+        adminSubPath = '/admin-mod'
+      } else if (pathname === '/admin-profile') {
+        adminSubPath = '/profile'
+      }
       return NextResponse.redirect(`https://admin.pixelword.in${adminSubPath}`, 302)
     }
 
     // Redirect legacy ?screen=... URLs to clean path URLs
     if (requestedScreen && SCREEN_TO_PATH[requestedScreen]) {
       const cleanUrl = request.nextUrl.clone()
-      cleanUrl.pathname = SCREEN_TO_PATH[requestedScreen]
+      let targetPath = SCREEN_TO_PATH[requestedScreen]
+      if (requestedScreen === 'canvas' && queryCity) {
+        targetPath = `/canvas/${encodeURIComponent(queryCity)}`
+        cleanUrl.searchParams.delete('city')
+      }
+      cleanUrl.pathname = targetPath
       cleanUrl.searchParams.delete('screen')
+      return NextResponse.redirect(cleanUrl, 302)
+    }
+
+    // Redirect /canvas?city=chennai -> /canvas/chennai (clean path endpoint)
+    if (pathname === '/canvas' && queryCity) {
+      const cleanUrl = request.nextUrl.clone()
+      cleanUrl.pathname = `/canvas/${encodeURIComponent(queryCity)}`
+      cleanUrl.searchParams.delete('city')
+      return NextResponse.redirect(cleanUrl, 302)
+    }
+
+    // Redirect /dashboard?tab=payments -> /dashboard/payments (clean path endpoint)
+    if (pathname === '/dashboard' && queryTab && DASHBOARD_TABS.has(queryTab)) {
+      const cleanUrl = request.nextUrl.clone()
+      cleanUrl.pathname = queryTab === 'overview' ? '/dashboard' : `/dashboard/${queryTab}`
+      cleanUrl.searchParams.delete('tab')
       return NextResponse.redirect(cleanUrl, 302)
     }
 
@@ -83,28 +136,49 @@ export function middleware(request: NextRequest) {
     return res
   }
 
-  // Redirect legacy ?screen=... URLs on admin subdomain to clean paths
+  // Redirect legacy ?screen=... / ?tab=... / ?city=... URLs on admin subdomain to clean paths
   const requestedScreen = searchParams.get('screen') || ''
+  const queryCity = searchParams.get('city')?.toLowerCase().trim() || ''
+  const queryTab = searchParams.get('tab')?.toLowerCase().trim() || ''
+
   if (requestedScreen) {
     const cleanUrl = request.nextUrl.clone()
     cleanUrl.searchParams.delete('screen')
-    cleanUrl.pathname =
-      requestedScreen === 'admin-canvas'
-        ? '/admin-canvas'
-        : requestedScreen === 'admin-mod'
-          ? '/admin-mod'
-          : requestedScreen === 'profile'
-            ? '/profile'
-            : '/'
+    if (requestedScreen === 'admin-canvas') {
+      cleanUrl.pathname = queryCity ? `/admin-canvas/${encodeURIComponent(queryCity)}` : '/admin-canvas'
+      cleanUrl.searchParams.delete('city')
+    } else if (requestedScreen === 'admin-mod') {
+      cleanUrl.pathname = '/admin-mod'
+    } else if (requestedScreen === 'profile') {
+      cleanUrl.pathname = '/profile'
+    } else {
+      cleanUrl.pathname = '/'
+    }
     return NextResponse.redirect(cleanUrl, 302)
   }
 
-  // Serve dedicated Admin Portal at / (and /login, /signup, /admin-portal)
+  if (pathname === '/admin-canvas' && queryCity) {
+    const cleanUrl = request.nextUrl.clone()
+    cleanUrl.pathname = `/admin-canvas/${encodeURIComponent(queryCity)}`
+    cleanUrl.searchParams.delete('city')
+    return NextResponse.redirect(cleanUrl, 302)
+  }
+
+  if (pathname === '/' && queryTab && ADMIN_TABS.has(queryTab)) {
+    const cleanUrl = request.nextUrl.clone()
+    cleanUrl.pathname = queryTab === 'overview' ? '/' : `/${queryTab}`
+    cleanUrl.searchParams.delete('tab')
+    return NextResponse.redirect(cleanUrl, 302)
+  }
+
+  // Serve dedicated Admin Portal at / (and /overview, /users, /payments, /audit, /login, etc.)
+  const cleanAdminTab = pathname.replace(/^\/+|\/+$/g, '')
   if (
     pathname === '/' ||
     pathname === '/login' ||
     pathname === '/signup' ||
-    pathname === '/admin-portal'
+    pathname === '/admin-portal' ||
+    ADMIN_TABS.has(cleanAdminTab)
   ) {
     const rewriteUrl = request.nextUrl.clone()
     rewriteUrl.pathname = '/admin-portal'
@@ -114,8 +188,12 @@ export function middleware(request: NextRequest) {
     return res
   }
 
-  // Serve dedicated clean sub-routes on admin subdomain
-  if (pathname === '/admin-canvas' || pathname === '/admin-mod') {
+  // Serve dedicated clean sub-routes on admin subdomain (/admin-canvas, /admin-canvas/[city], /admin-mod)
+  if (
+    pathname === '/admin-canvas' ||
+    pathname.startsWith('/admin-canvas/') ||
+    pathname === '/admin-mod'
+  ) {
     const res = NextResponse.next()
     res.headers.set('X-Robots-Tag', 'noindex, nofollow')
     return res

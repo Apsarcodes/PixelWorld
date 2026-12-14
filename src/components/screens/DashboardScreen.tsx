@@ -64,7 +64,10 @@ export function DashboardScreen({
 
   useEffect(() => {
     if (typeof window === 'undefined') return
+    const pathMatch = window.location.pathname.match(/^\/dashboard\/([a-z0-9-]+)$/i)
+    const pathTab = pathMatch?.[1]?.toLowerCase()
     const tab =
+      pathTab ||
       new URLSearchParams(window.location.search).get('tab') ||
       sessionStorage.getItem('pixelworld_user_tab')
     if (tab) setActivePage(tab)
@@ -74,10 +77,12 @@ export function DashboardScreen({
     if (typeof window === 'undefined') return
     sessionStorage.setItem('pixelworld_user_tab', activePage)
     try {
-      const url = new URL(window.location.href)
-      if (activePage === 'overview') url.searchParams.delete('tab')
-      else url.searchParams.set('tab', activePage)
-      window.history.replaceState(window.history.state, '', url.pathname + url.search)
+      if (window.location.pathname === '/dashboard' || window.location.pathname.startsWith('/dashboard/')) {
+        const target = activePage === 'overview' ? '/dashboard' : `/dashboard/${encodeURIComponent(activePage)}`
+        if (window.location.pathname !== target || window.location.search) {
+          window.history.replaceState(window.history.state, '', target)
+        }
+      }
     } catch {}
   }, [activePage])
   const [campaignSearch, setCampaignSearch] = useState('')

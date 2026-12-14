@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Check, Globe, MapPin, ShieldCheck, Sparkles, Zap
 import { CITY_SEO_DATA, getCitySeoBySlug, SITE_URL } from '@/lib/seo'
 import { SIZE_CONFIGS } from '@/lib/pricing'
 import { PwLogo } from '@/components/common/UIComponents'
+import { BookCityPlanLink } from '@/components/common/BookCityPlanLink'
 
 export function generateStaticParams() {
   return CITY_SEO_DATA.map((city) => ({ city: city.slug }))
@@ -114,7 +115,7 @@ export default async function CityLandingPage({
         </div>
 
         <Link
-          href={`/canvas?city=${city.slug}`}
+          href={`/canvas/${city.slug}`}
           className="inline-flex items-center gap-2 bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white font-['Outfit'] font-semibold px-4 py-2 rounded-xl text-sm transition-all"
         >
           Open {city.name} Canvas <ArrowRight size={15} />
@@ -138,7 +139,7 @@ export default async function CityLandingPage({
 
           <div className="flex flex-wrap gap-3 pt-2">
             <Link
-              href={`/canvas?city=${city.slug}`}
+              href={`/canvas/${city.slug}`}
               className="inline-flex items-center gap-2 bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white font-['Outfit'] font-semibold px-7 py-3.5 rounded-xl text-base transition-all shadow-sm"
             >
               <Globe size={18} /> Explore {city.name} Canvas
@@ -219,12 +220,14 @@ export default async function CityLandingPage({
                       7-Day Starter Pack: ₹{(cfg.baseDaily * 7).toLocaleString('en-IN')} + GST
                     </div>
                   </div>
-                  <Link
-                    href={`/canvas?city=${city.slug}&size=${key}&duration=7`}
+                  <BookCityPlanLink
+                    citySlug={city.slug}
+                    sizeKey={key}
+                    durationDays={7}
                     className="inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-[#6C5FE6]/10 hover:bg-[#6C5FE6] text-[#6C5FE6] hover:text-white font-['Outfit'] font-semibold text-sm transition-all"
                   >
                     Book {cfg.label} Space <ArrowRight size={14} />
-                  </Link>
+                  </BookCityPlanLink>
                 </div>
               )
             })}

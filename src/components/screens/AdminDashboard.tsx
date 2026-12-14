@@ -138,7 +138,23 @@ export function AdminDashboard({
 
   useEffect(() => {
     if (typeof window === 'undefined') return
+    const cleanSeg = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase()
+    const validTabs = new Set([
+      'overview',
+      'users',
+      'advertisers',
+      'campaigns',
+      'ads',
+      'locations',
+      'payments',
+      'pricing',
+      'analytics',
+      'audit',
+      'settings',
+    ])
+    const pathTab = validTabs.has(cleanSeg) ? cleanSeg : null
     const tab =
+      pathTab ||
       new URLSearchParams(window.location.search).get('tab') ||
       sessionStorage.getItem('pixelworld_admin_tab')
     if (tab) setActivePage(tab)
@@ -149,10 +165,8 @@ export function AdminDashboard({
     if (typeof window !== 'undefined') {
       sessionStorage.setItem('pixelworld_admin_tab', tabId)
       try {
-        const url = new URL(window.location.href)
-        if (tabId === 'overview') url.searchParams.delete('tab')
-        else url.searchParams.set('tab', tabId)
-        window.history.replaceState(window.history.state, '', url.pathname + url.search)
+        const targetPath = tabId === 'overview' ? '/' : `/${encodeURIComponent(tabId)}`
+        window.history.replaceState(window.history.state, '', targetPath)
       } catch {}
     }
   }

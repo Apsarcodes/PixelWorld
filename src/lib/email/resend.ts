@@ -350,7 +350,7 @@ export async function sendOrderConfirmationEmail(params: {
   gstin?: string
 }) {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://pixelword.in'
-  const canvasUrl = `${siteUrl}/canvas?city=${encodeURIComponent(params.city.toLowerCase())}`
+  const canvasUrl = `${siteUrl}/canvas/${encodeURIComponent(params.city.toLowerCase())}`
   const rows: Array<[string, string]> = [
     ['Invoice Number', params.invoiceNumber],
     ['Campaign Title', params.campaignName],

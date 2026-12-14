@@ -113,7 +113,15 @@ export function LandingCanvasPreview() {
             return (
               <Link
                 key={tile.id}
-                href={`/canvas?city=${city}&size=${sizeKey}`}
+                href={`/canvas/${encodeURIComponent(city)}`}
+                onClick={() => {
+                  try {
+                    sessionStorage.setItem(
+                      'pixelworld_canvas_preset',
+                      JSON.stringify({ size: sizeKey }),
+                    )
+                  } catch {}
+                }}
                 className={`rounded-xl p-3 flex flex-col justify-between transition-all group ${
                   isWide ? 'col-span-2' : 'col-span-1'
                 } ${
@@ -184,7 +192,7 @@ export function LandingCanvasPreview() {
         </div>
 
         <Link
-          href={`/canvas?city=${city}`}
+          href={`/canvas/${encodeURIComponent(city)}`}
           className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#6C5FE6] hover:bg-[#5B4ED5] text-white text-xs font-['Outfit'] font-bold transition-all shrink-0"
         >
           Open Full {cityMeta.name} Canvas <ArrowRight size={14} />

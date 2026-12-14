@@ -41,9 +41,11 @@ export function AdminCanvasScreen({
 
   useEffect(() => {
     if (typeof window === 'undefined') return
+    const match = window.location.pathname.match(/^\/admin-canvas\/([a-z0-9-]+)$/i)
+    const pathCity = match?.[1]?.toLowerCase().trim()
     const urlCity = new URLSearchParams(window.location.search).get('city')?.toLowerCase().trim()
     const saved = sessionStorage.getItem('pixelworld_admin_canvas_city')?.toLowerCase().trim()
-    const resolved = urlCity || saved || 'chennai'
+    const resolved = pathCity || urlCity || saved || 'chennai'
     setSelectedCity(resolved)
     setCitySynced(true)
   }, [])
@@ -52,9 +54,10 @@ export function AdminCanvasScreen({
     if (!citySynced || typeof window === 'undefined') return
     sessionStorage.setItem('pixelworld_admin_canvas_city', selectedCity)
     try {
-      const url = new URL(window.location.href)
-      url.searchParams.set('city', selectedCity)
-      window.history.replaceState(window.history.state, '', url.pathname + url.search)
+      const target = `/admin-canvas/${encodeURIComponent(selectedCity)}`
+      if (window.location.pathname !== target || window.location.search) {
+        window.history.replaceState(window.history.state, '', target)
+      }
     } catch {}
   }, [selectedCity, citySynced])
   const [tiles, setTiles] = useState<CanvasTile[]>([])

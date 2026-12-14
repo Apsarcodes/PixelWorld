@@ -20,30 +20,57 @@ import { UserProfileScreen } from '@/components/screens/UserProfileScreen'
 import { isOwnerEmail } from '@/constants/auth'
 import { detectUserCity } from '@/lib/geo'
 
+const ADMIN_TAB_SLUGS = new Set([
+  'overview',
+  'users',
+  'advertisers',
+  'campaigns',
+  'ads',
+  'locations',
+  'payments',
+  'pricing',
+  'analytics',
+  'audit',
+  'settings',
+])
+
+function extractCityFromPath(pathname: string, prefix: string): string | null {
+  if (!pathname.startsWith(`${prefix}/`)) return null
+  const seg = pathname.slice(prefix.length + 1).split('/')[0]?.trim().toLowerCase()
+  return seg ? decodeURIComponent(seg) : null
+}
+
 function pathToScreen(pathname: string, adminHost: boolean): Screen | null {
   const clean = pathname.replace(/\/+$/, '') || '/'
   if (adminHost) {
-    if (clean === '/admin-canvas') return 'admin-canvas'
+    if (clean === '/admin-canvas' || clean.startsWith('/admin-canvas/')) return 'admin-canvas'
     if (clean === '/admin-mod') return 'admin-mod'
     if (clean === '/profile' || clean === '/admin-profile') return 'profile'
-    if (clean === '/' || clean === '/admin-portal' || clean === '/login' || clean === '/signup') {
+    const adminSeg = clean.slice(1)
+    if (
+      clean === '/' ||
+      clean === '/admin-portal' ||
+      clean === '/login' ||
+      clean === '/signup' ||
+      ADMIN_TAB_SLUGS.has(adminSeg)
+    ) {
       return 'admin'
     }
     return null
   }
+  if (clean === '/canvas' || clean.startsWith('/canvas/')) return 'canvas'
+  if (clean === '/dashboard' || clean.startsWith('/dashboard/')) return 'dashboard'
+  if (clean === '/admin-canvas' || clean.startsWith('/admin-canvas/')) return 'admin-canvas'
+
   switch (clean) {
     case '/':
       return 'landing'
     case '/cities':
       return 'country'
-    case '/canvas':
-      return 'canvas'
     case '/create-ad':
       return 'create-ad'
     case '/checkout':
       return 'checkout'
-    case '/dashboard':
-      return 'dashboard'
     case '/expiring':
       return 'expiring'
     case '/login':
@@ -54,8 +81,6 @@ function pathToScreen(pathname: string, adminHost: boolean): Screen | null {
       return 'profile'
     case '/admin-portal':
       return 'admin'
-    case '/admin-canvas':
-      return 'admin-canvas'
     case '/admin-mod':
       return 'admin-mod'
     case '/admin-profile':
@@ -66,10 +91,18 @@ function pathToScreen(pathname: string, adminHost: boolean): Screen | null {
 }
 
 function screenToPath(target: Screen, adminHost: boolean, city?: string): string {
+  const currentPathname = typeof window !== 'undefined' ? window.location.pathname : '/'
   if (adminHost) {
-    if (target === 'admin-canvas') return '/admin-canvas'
+    if (target === 'admin-canvas') {
+      if (currentPathname.startsWith('/admin-canvas/')) return currentPathname
+      return '/admin-canvas'
+    }
     if (target === 'admin-mod') return '/admin-mod'
     if (target === 'profile') return '/profile'
+    const currentSeg = currentPathname.replace(/^\/+|\/+$/g, '')
+    if (target === 'admin' && ADMIN_TAB_SLUGS.has(currentSeg)) {
+      return `/${currentSeg}`
+    }
     return '/'
   }
   switch (target) {
@@ -77,13 +110,18 @@ function screenToPath(target: Screen, adminHost: boolean, city?: string): string
       return '/'
     case 'country':
       return '/cities'
-    case 'canvas':
-      return `/canvas?city=${encodeURIComponent(city || 'mumbai')}`
+    case 'canvas': {
+      const resolvedCity = (city || extractCityFromPath(currentPathname, '/canvas') || 'mumbai')
+        .toLowerCase()
+        .trim()
+      return `/canvas/${encodeURIComponent(resolvedCity)}`
+    }
     case 'create-ad':
       return '/create-ad'
     case 'checkout':
       return '/checkout'
     case 'dashboard':
+      if (currentPathname.startsWith('/dashboard/')) return currentPathname
       return '/dashboard'
     case 'expiring':
       return '/expiring'
@@ -148,6 +186,7 @@ export default function PixelWorldApp({
   useLayoutEffect(() => {
     if (typeof window === 'undefined') return
     const params = new URLSearchParams(window.location.search)
+    const pathCity = extractCityFromPath(window.location.pathname, '/canvas')
     const urlCity = params.get('city')?.toLowerCase().trim()
     const savedCity = localStorage.getItem('pixelworld_selected_city')?.toLowerCase().trim()
 
@@ -156,9 +195,22 @@ export default function PixelWorldApp({
       setSelectedCity(normalized)
       localStorage.setItem('pixelworld_selected_city', normalized)
       setCityHydrated(true)
+    } else if (pathCity) {
+      setSelectedCity(pathCity)
+      localStorage.setItem('pixelworld_selected_city', pathCity)
+      setCityHydrated(true)
     } else if (urlCity) {
       setSelectedCity(urlCity)
       localStorage.setItem('pixelworld_selected_city', urlCity)
+      if (window.location.pathname.startsWith('/canvas')) {
+        try {
+          window.history.replaceState(
+            window.history.state,
+            '',
+            `/canvas/${encodeURIComponent(urlCity)}`,
+          )
+        } catch {}
+      }
       setCityHydrated(true)
     } else if (savedCity) {
       setSelectedCity(savedCity)
@@ -167,7 +219,7 @@ export default function PixelWorldApp({
           window.history.replaceState(
             window.history.state,
             '',
-            `/canvas?city=${encodeURIComponent(savedCity)}`,
+            `/canvas/${encodeURIComponent(savedCity)}`,
           )
         } catch {}
       }
@@ -210,6 +262,15 @@ export default function PixelWorldApp({
     if (typeof window !== 'undefined') {
       const s = new URLSearchParams(window.location.search).get('size')
       if (s === 'small' || s === 'medium' || s === 'large') return s
+      try {
+        const stored = sessionStorage.getItem('pixelworld_canvas_preset')
+        if (stored) {
+          const parsed = JSON.parse(stored)
+          if (parsed?.size === 'small' || parsed?.size === 'medium' || parsed?.size === 'large') {
+            return parsed.size
+          }
+        }
+      } catch {}
     }
     return undefined
   })
@@ -217,6 +278,14 @@ export default function PixelWorldApp({
     if (typeof window !== 'undefined') {
       const d = Number(new URLSearchParams(window.location.search).get('duration'))
       if (Number.isFinite(d) && d >= 1 && d <= 365) return d
+      try {
+        const stored = sessionStorage.getItem('pixelworld_canvas_preset')
+        if (stored) {
+          const parsed = JSON.parse(stored)
+          const pd = Number(parsed?.duration)
+          if (Number.isFinite(pd) && pd >= 1 && pd <= 365) return pd
+        }
+      } catch {}
     }
     return undefined
   })
@@ -297,12 +366,12 @@ export default function PixelWorldApp({
     setSelectedCity(normalized)
     if (typeof window !== 'undefined') {
       localStorage.setItem('pixelworld_selected_city', normalized)
-      if (window.location.pathname === '/canvas') {
+      if (window.location.pathname === '/canvas' || window.location.pathname.startsWith('/canvas/')) {
         try {
           window.history.replaceState(
             window.history.state,
             '',
-            `/canvas?city=${encodeURIComponent(normalized)}`,
+            `/canvas/${encodeURIComponent(normalized)}`,
           )
         } catch {}
       }
@@ -458,7 +527,12 @@ export default function PixelWorldApp({
               }
 
               localStorage.setItem('pixelworld_active_screen', resolved)
-              const targetUrl = screenToPath(resolved, false, selectedCity)
+              const activeCityForUrl =
+                initialCity ||
+                extractCityFromPath(window.location.pathname, '/canvas') ||
+                localStorage.getItem('pixelworld_selected_city') ||
+                selectedCity
+              const targetUrl = screenToPath(resolved, false, activeCityForUrl)
               const targetPathname = targetUrl.split('?')[0]
               if (window.location.pathname !== targetPathname || urlScreen) {
                 try {
@@ -796,6 +870,9 @@ export default function PixelWorldApp({
           onClearPreset={() => {
             setPresetSize(undefined)
             setPresetDuration(undefined)
+            try {
+              sessionStorage.removeItem('pixelworld_canvas_preset')
+            } catch {}
           }}
           onAuthenticated={handleAuthenticatedInPlace}
           onRefreshCampaigns={() => void refreshCampaigns()}
