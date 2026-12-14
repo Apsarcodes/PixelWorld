@@ -38,6 +38,11 @@ export function CreateAdScreen({
   onAuthenticated?: (user: AppUser) => void
   onRefreshCampaigns?: () => void
 }) {
+  const isEditingLive = Boolean(
+    initialCampaign?.id &&
+      initialCampaign.id !== 'guest-draft' &&
+      initialCampaign.status === 'published',
+  )
   const [step, setStep] = useState(initialCampaign ? 2 : 1)
   const [ctaType, setCtaType] = useState(initialCampaign?.callToAction ?? 'Visit Website')
   const [adName, setAdName] = useState(initialCampaign?.name ?? '')
@@ -48,8 +53,9 @@ export function CreateAdScreen({
   const [sizeCategory, setSizeCategory] = useState<'small' | 'medium' | 'large'>(() => {
     if (initialDimensions?.sizeCategory === 'small' || initialCampaign?.sizeCategory === 'small') return 'small'
     if (initialDimensions?.sizeCategory === 'large' || initialCampaign?.sizeCategory === 'large') return 'large'
-    if (initialDimensions?.width === 100) return 'small'
-    if (initialDimensions?.width === 400) return 'large'
+    const w = initialDimensions?.width ?? initialCampaign?.width
+    if (w === 100) return 'small'
+    if (w === 400) return 'large'
     return 'medium'
   })
   const [adWidth, setAdWidth] = useState(() =>
@@ -149,13 +155,19 @@ export function CreateAdScreen({
     })
   }, [sizeCategory, days, initialDimensions, initialCampaign])
 
-  const steps = ['Space & Details', 'Preview', 'Payment']
+  const steps = isEditingLive
+    ? ['Edit Ad Details', 'Preview Live Ad', 'Done']
+    : ['Space & Details', 'Preview', 'Payment']
 
   const uploadCampaignToServer = async (): Promise<StoredCampaign> => {
-    if (!uploadedFile) {
-      if (savedCampaign && savedCampaign.id !== 'guest-draft') {
-        return savedCampaign
-      }
+    const existingServerId =
+      savedCampaign?.id && savedCampaign.id !== 'guest-draft'
+        ? savedCampaign.id
+        : initialCampaign?.id && initialCampaign.id !== 'guest-draft'
+          ? initialCampaign.id
+          : null
+
+    if (!uploadedFile && !existingServerId) {
       throw new Error('Choose an image creative before continuing.')
     }
 
@@ -167,7 +179,12 @@ export function CreateAdScreen({
     const finalDesc = desc.trim()
 
     const form = new FormData()
-    form.set('creative', uploadedFile)
+    if (uploadedFile) {
+      form.set('creative', uploadedFile)
+    }
+    if (existingServerId) {
+      form.set('id', String(existingServerId))
+    }
     form.set('name', finalAdName)
     form.set('brandName', finalBrandName)
     form.set('headline', finalHeadline)
@@ -179,7 +196,7 @@ export function CreateAdScreen({
     form.set('endsAt', dateTo)
 
     const response = await fetch('/api/campaigns', {
-      method: 'POST',
+      method: existingServerId ? 'PATCH' : 'POST',
       body: form,
       credentials: 'include',
       headers: previewAuthorizationHeaders(),
@@ -189,18 +206,33 @@ export function CreateAdScreen({
 
     const campaign: StoredCampaign = {
       ...result.campaign,
-      city: initialDimensions?.city || initialCampaign?.city || 'Mumbai',
-      slotId: initialDimensions?.slotId || initialCampaign?.slotId || 1,
-      slotIdentifier: initialDimensions?.slotIdentifier || initialCampaign?.slotIdentifier,
+      city:
+        initialDimensions?.city ||
+        savedCampaign?.city ||
+        initialCampaign?.city ||
+        'Mumbai',
+      slotId:
+        initialDimensions?.slotId ||
+        savedCampaign?.slotId ||
+        initialCampaign?.slotId ||
+        1,
+      slotIdentifier:
+        initialDimensions?.slotIdentifier ||
+        savedCampaign?.slotIdentifier ||
+        initialCampaign?.slotIdentifier,
       sizeCategory,
       durationDays: days || Number(durationPreset) || 1,
       subtotal: dynamicPrice.subtotal,
       gstAmount: dynamicPrice.gstAmount,
       totalAmount: dynamicPrice.totalAmount,
-      addons: (initialDimensions?.addons as any) || initialCampaign?.addons,
+      addons:
+        (initialDimensions?.addons as any) ||
+        savedCampaign?.addons ||
+        initialCampaign?.addons,
     }
     setSavedCampaign(campaign)
     onCampaignSaved(campaign)
+    onRefreshCampaigns?.()
     return campaign
   }
 
@@ -331,11 +363,21 @@ export function CreateAdScreen({
         {step === 1 && (
           <div className="max-w-5xl">
             <h2 className="font-['Outfit'] font-black text-2xl sm:text-4xl text-foreground mb-1">
-              Choose Your Space
+              {isEditingLive ? 'Edit Live Campaign' : 'Choose Your Space'}
             </h2>
             <p className="text-sm sm:text-base text-muted-foreground font-['Inter'] mb-6 sm:mb-8">
-              Configure your ad dimensions, rental period, and upload your creative.
+              {isEditingLive
+                ? 'Update your headline, description, business name, call-to-action, or creative banner with zero extra payment.'
+                : 'Configure your ad dimensions, rental period, and upload your creative.'}
             </p>
+            {isEditingLive && (
+              <div className="mb-6 rounded-2xl border border-[#00A882]/30 bg-[#00A882]/10 px-4 py-3 text-xs font-['Inter'] text-[#007A5E] flex items-center gap-2.5">
+                <Check size={15} className="shrink-0" />
+                <span>
+                  <strong>Live &amp; Paid Campaign:</strong> Your active canvas slot and remaining paid duration stay intact. Edits apply immediately without paying again.
+                </span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
               {/* Left — config column */}
@@ -372,7 +414,9 @@ export function CreateAdScreen({
                     </span>
                   </div>
                   <p className="text-xs text-muted-foreground font-['Inter'] mb-5">
-                    Select one of our 3 high-impact canvas placements.
+                    {isEditingLive
+                      ? 'Ad format is locked to your paid slot.'
+                      : 'Select one of our 3 high-impact canvas placements.'}
                   </p>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -411,12 +455,16 @@ export function CreateAdScreen({
                         <button
                           key={fmt.key}
                           type="button"
+                          disabled={isEditingLive}
                           onClick={() => {
+                            if (isEditingLive) return
                             setSizeCategory(fmt.key)
                             setAdWidth(fmt.w)
                             setAdHeight(fmt.h)
                           }}
                           className={`relative text-left p-4 rounded-xl border-2 transition-all ${
+                            isEditingLive ? 'opacity-65 cursor-not-allowed' : ''
+                          } ${
                             isSelected
                               ? 'border-[#6C5FE6] bg-[#6C5FE6]/5 shadow-sm'
                               : 'border-black/8 bg-[#F8FAFC] hover:border-[#6C5FE6]/40 hover:bg-white'
@@ -453,7 +501,9 @@ export function CreateAdScreen({
                     Rental Period
                   </h3>
                   <p className="text-xs text-muted-foreground font-['Inter'] mb-4">
-                    Pick a quick duration or choose custom start and end dates.
+                    {isEditingLive
+                      ? 'Paid campaign schedule is active. Use Renew from Dashboard to extend duration.'
+                      : 'Pick a quick duration or choose custom start and end dates.'}
                   </p>
 
                   {/* Duration preset dropdown */}
@@ -463,9 +513,10 @@ export function CreateAdScreen({
                     </label>
                     <div className="relative">
                       <select
+                        disabled={isEditingLive}
                         value={durationPreset}
                         onChange={(e) => applyPreset(e.target.value)}
-                        className="w-full appearance-none bg-[#6C5FE6]/8 border border-[#6C5FE6]/25 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] font-semibold text-[#6C5FE6] focus:outline-none focus:border-[#6C5FE6]/50 cursor-pointer pr-10"
+                        className="w-full appearance-none bg-[#6C5FE6]/8 border border-[#6C5FE6]/25 rounded-xl px-4 py-2.5 text-sm font-['Outfit'] font-semibold text-[#6C5FE6] focus:outline-none focus:border-[#6C5FE6]/50 cursor-pointer pr-10 disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {DURATION_PRESETS.map((p) => (
                           <option key={p.value} value={p.value}>
@@ -488,10 +539,11 @@ export function CreateAdScreen({
                       </label>
                       <input
                         type="date"
+                        disabled={isEditingLive}
                         value={dateFrom}
                         min={today}
                         onChange={(e) => handleDateFromChange(e.target.value)}
-                        className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['JetBrains_Mono'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 cursor-pointer"
+                        className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['JetBrains_Mono'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                     </div>
                     <div>
@@ -500,10 +552,11 @@ export function CreateAdScreen({
                       </label>
                       <input
                         type="date"
+                        disabled={isEditingLive}
                         value={dateTo}
                         min={dateFrom || today}
                         onChange={(e) => handleDateToChange(e.target.value)}
-                        className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['JetBrains_Mono'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 cursor-pointer"
+                        className="w-full bg-[#EDF0F8] border border-black/8 rounded-xl px-4 py-2.5 text-sm font-['JetBrains_Mono'] text-foreground focus:outline-none focus:border-[#6C5FE6]/50 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                     </div>
                   </div>
@@ -853,28 +906,37 @@ export function CreateAdScreen({
                   </table>
                 </div>
 
-                <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200">
-                  <Clock size={13} className="text-amber-500 mt-0.5 shrink-0" />
-                  <p className="text-xs text-amber-700 font-['Inter'] leading-relaxed">
-                    This space is reserved for <strong>10 minutes</strong> during checkout. Complete
-                    payment to secure your dates.
-                  </p>
-                </div>
+                {!isEditingLive && (
+                  <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200">
+                    <Clock size={13} className="text-amber-500 mt-0.5 shrink-0" />
+                    <p className="text-xs text-amber-700 font-['Inter'] leading-relaxed">
+                      This space is reserved for <strong>10 minutes</strong> during checkout. Complete
+                      payment to secure your dates.
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         )}
 
         <div className="flex items-center justify-between mt-10">
-          <GhostBtn onClick={() => onBack()}>
-            <ChevronLeft size={16} /> Back to Canvas
+          <GhostBtn onClick={() => (isEditingLive ? onNavigate('dashboard') : onBack())}>
+            <ChevronLeft size={16} /> {isEditingLive ? 'Back to Dashboard' : 'Back to Canvas'}
           </GhostBtn>
           <div className="flex flex-col items-end gap-2">
             {saveError && (
               <p className="max-w-md text-right text-xs font-['Inter'] text-red-500">{saveError}</p>
             )}
             <PrimaryBtn onClick={saveDraft} disabled={isSaving}>
-              {isSaving ? 'Saving Draft…' : 'Save Draft & Preview'} <ArrowRight size={16} />
+              {isSaving
+                ? isEditingLive
+                  ? 'Updating Live Ad…'
+                  : 'Saving Draft…'
+                : isEditingLive
+                  ? 'Save & Preview Live Ad'
+                  : 'Save Draft & Preview'}{' '}
+              <ArrowRight size={16} />
             </PrimaryBtn>
           </div>
         </div>

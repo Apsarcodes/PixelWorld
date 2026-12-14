@@ -181,8 +181,8 @@ export async function generateGstInvoicePdfBuffer(inv: GstInvoicePdfData): Promi
 
   if (regularFontBytes && boldFontBytes) {
     pdfDoc.registerFontkit(fontkit)
-    fontRegular = await pdfDoc.embedFont(regularFontBytes, { subset: true })
-    fontBold = await pdfDoc.embedFont(boldFontBytes, { subset: true })
+    fontRegular = await pdfDoc.embedFont(regularFontBytes)
+    fontBold = await pdfDoc.embedFont(boldFontBytes)
     hasRupeeGlyph = true
   } else {
     const { StandardFonts } = await import('pdf-lib')
@@ -586,8 +586,8 @@ export async function generateGstInvoicePdfBuffer(inv: GstInvoicePdfData): Promi
     C_PRIMARY,
   )
 
-  // Left card: Payment Confirmed & Amount in Words
-  const wordsBoxW = valColX - MARGIN - 24
+  // Left card: Payment Confirmed & Amount in Words (keep clear gap before right-aligned totals labels)
+  const wordsBoxW = 240
   const wordsText = numberToIndianWords(inv.totalNumeric)
   const wordsLines = wrapText(wordsText, fontRegular, 8.5, wordsBoxW - 20)
   const wordsBoxH = Math.max(66, 46 + wordsLines.length * 11)

@@ -81,7 +81,15 @@ export async function GET(request: Request) {
       }),
       payload.find({
         collection: 'audit-logs' as any,
-        limit: 30,
+        where: {
+          and: [
+            { action: { not_equals: 'campaign.impression' } },
+            { action: { not_equals: 'campaign.click' } },
+            { action: { not_equals: 'auth.otp_challenge' } },
+            { action: { not_equals: 'campaign.expiring_soon_notified' } },
+          ],
+        },
+        limit: 50,
         sort: '-createdAt',
         overrideAccess: true,
       }),

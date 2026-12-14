@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Filter,
   Layers,
+  LogOut,
   X,
   Loader2,
   MapPin,
@@ -28,7 +29,13 @@ const CITIES = [
   { slug: 'pune', name: 'Pune' },
 ]
 
-export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => void }) {
+export function AdminCanvasScreen({
+  onNavigate,
+  onLogout,
+}: {
+  onNavigate: (s: Screen) => void
+  onLogout?: () => void
+}) {
   const [selectedCity, setSelectedCity] = useState('chennai')
   const [citySynced, setCitySynced] = useState(false)
 
@@ -241,6 +248,16 @@ export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => v
               </button>
             ))}
           </div>
+
+          {onLogout && (
+            <button
+              type="button"
+              onClick={() => onLogout()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-['Outfit'] font-bold cursor-pointer"
+            >
+              <LogOut size={13} /> Sign Out
+            </button>
+          )}
         </div>
       </header>
 

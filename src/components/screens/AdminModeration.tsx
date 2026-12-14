@@ -1,11 +1,17 @@
 import React, { useState, useEffect } from 'react'
-import { AlertTriangle, ArrowLeft, Check, Edit2, Shield, X, Loader2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, Edit2, LogOut, Shield, X, Loader2 } from 'lucide-react'
 import type { Screen, StoredCampaign } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { CreativeImage } from '@/components/common/CreativeImage'
 import { previewAuthorizationHeaders } from '@/lib/session'
 
-export function AdminModeration({ onNavigate }: { onNavigate: (s: Screen) => void }) {
+export function AdminModeration({
+  onNavigate,
+  onLogout,
+}: {
+  onNavigate: (s: Screen) => void
+  onLogout?: () => void
+}) {
   const [campaigns, setCampaigns] = useState<StoredCampaign[]>([])
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [rejectReason, setRejectReason] = useState('')
@@ -107,6 +113,15 @@ export function AdminModeration({ onNavigate }: { onNavigate: (s: Screen) => voi
           <Badge color={campaigns.length > 0 ? 'amber' : 'teal'}>
             {campaigns.length} {campaigns.length === 1 ? 'Pending' : 'Pending'}
           </Badge>
+          {onLogout && (
+            <button
+              type="button"
+              onClick={() => onLogout()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-['Outfit'] font-bold cursor-pointer"
+            >
+              <LogOut size={13} /> Sign Out
+            </button>
+          )}
         </div>
       </header>
 

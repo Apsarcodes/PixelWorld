@@ -127,7 +127,13 @@ interface AdminAuditLog {
   createdAt: string
 }
 
-export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
+export function AdminDashboard({
+  onNavigate,
+  onLogout,
+}: {
+  onNavigate: (s: Screen) => void
+  onLogout?: () => void
+}) {
   const [activePage, setActivePage] = useState('overview')
 
   useEffect(() => {
@@ -622,6 +628,15 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
           >
             <Layers size={16} /> Public Canvas
           </button>
+          {onLogout && (
+            <button
+              type="button"
+              onClick={() => onLogout()}
+              className="w-full flex items-center gap-3 px-4 py-2 rounded-xl text-sm font-['Outfit'] font-semibold text-red-600 hover:bg-red-500/10 transition-all cursor-pointer"
+            >
+              <LogOut size={16} /> Sign Out
+            </button>
+          )}
         </div>
       </aside>
 
@@ -675,6 +690,15 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
             >
               Manage Slots →
             </button>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={() => onLogout()}
+                className="px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-['Outfit'] font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut size={13} /> Sign Out
+              </button>
+            )}
           </div>
         </header>
 
@@ -1528,26 +1552,85 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
               {activePage === 'audit' && (
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] p-6">
-                    <h3 className="font-['Outfit'] font-bold text-lg text-foreground mb-4">Live Platform Audit Trail</h3>
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <h3 className="font-['Outfit'] font-bold text-lg text-foreground">
+                          Essential Platform Audit Trail
+                        </h3>
+                        <p className="text-xs text-muted-foreground font-['Inter'] mt-0.5">
+                          Showing critical payment settlements, moderation decisions, account actions, and campaign lifecycle events (excludes noisy ad view/click telemetry).
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-['JetBrains_Mono'] px-2.5 py-1 rounded-full bg-[#6C5FE6]/10 text-[#6C5FE6] font-bold">
+                        {auditLogs.length} Essential Events
+                      </span>
+                    </div>
                     {auditLogs.length === 0 ? (
                       <div className="py-8 text-center text-xs text-muted-foreground">
-                        No audit events logged yet. Payment submissions, verifications, and live ad tracking events appear here in real time.
+                        No essential audit events recorded yet. Payment settlements, moderation decisions, and admin actions appear here automatically.
                       </div>
                     ) : (
-                      <div className="space-y-3">
-                        {auditLogs.map((item) => (
-                          <div key={item.id} className="flex items-center justify-between py-3 border-b border-black/4 last:border-0">
-                            <div>
-                              <div className="font-['Outfit'] font-medium text-sm text-foreground">{item.action}</div>
-                              <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">
-                                {item.actorEmail} · {item.resourceType} #{item.resourceId}
+                      <div className="space-y-2.5">
+                        {auditLogs.map((item) => {
+                          const labelMap: Record<string, string> = {
+                            'payment.verified': 'Payment Verified & Settled',
+                            'payment.rejected': 'Payment Verification Rejected',
+                            'payment.refunded': 'Refund Processed',
+                            'payment.deleted': 'Payment Record Deleted',
+                            'moderation.approved': 'Campaign Approved Live',
+                            'moderation.rejected': 'Campaign Moderation Rejected',
+                            'moderation.flagged': 'Campaign Flagged for Review',
+                            'moderation.taken_down': 'Campaign Taken Down',
+                            'user.banned': 'User Account Suspended',
+                            'user.unbanned': 'User Account Reactivated',
+                            'user.deleted': 'User Account Deleted',
+                            'campaign.deleted': 'Campaign Deleted',
+                            'campaign.expired_notified': 'Campaign Expired & Slot Released',
+                            'auth.password_changed': 'Account Password Changed',
+                          }
+                          const readableTitle = labelMap[item.action] || item.action
+                          const isWarning =
+                            item.status !== 'success' ||
+                            item.action.includes('rejected') ||
+                            item.action.includes('banned') ||
+                            item.action.includes('deleted') ||
+                            item.action.includes('taken_down') ||
+                            item.action.includes('refunded')
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-white border border-black/5"
+                            >
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-['Outfit'] font-bold text-sm text-foreground">
+                                    {readableTitle}
+                                  </span>
+                                  <span className="text-[10px] font-['JetBrains_Mono'] px-2 py-0.5 rounded bg-black/5 text-muted-foreground">
+                                    {item.action}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-muted-foreground font-['JetBrains_Mono'] mt-0.5">
+                                  {item.actorEmail} · {item.resourceType} #{item.resourceId}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span
+                                  className={`text-[11px] font-['JetBrains_Mono'] px-2.5 py-0.5 rounded-full font-semibold ${
+                                    isWarning
+                                      ? 'bg-amber-500/12 text-amber-700'
+                                      : 'bg-[#00A882]/12 text-[#007A5E]'
+                                  }`}
+                                >
+                                  {item.status}
+                                </span>
+                                <span className="text-xs font-['JetBrains_Mono'] text-muted-foreground">
+                                  {new Date(item.createdAt).toLocaleString('en-IN')}
+                                </span>
                               </div>
                             </div>
-                            <span className="text-xs font-['JetBrains_Mono'] px-2 py-0.5 rounded bg-black/5 text-[#00A882] font-semibold">
-                              {new Date(item.createdAt).toLocaleString('en-IN')}
-                            </span>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     )}
                   </div>

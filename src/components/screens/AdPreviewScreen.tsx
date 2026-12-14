@@ -16,22 +16,36 @@ export function AdPreviewScreen({
   campaign: StoredCampaign
 }) {
   const [mode, setMode] = useState<'canvas' | 'hover' | 'detail'>('canvas')
+  const isLiveCampaign = campaign?.status === 'published'
 
   return (
     <div className="min-h-screen bg-background">
       <header className="flex items-center justify-between px-8 py-4 border-b border-black/6 sticky top-0 z-50 bg-[rgba(245,247,252,0.95)] backdrop-blur-xl">
         <PwLogo size="sm" />
-        <h2 className="font-['Outfit'] font-bold text-lg text-foreground">Ad Preview</h2>
+        <div className="flex items-center gap-2.5">
+          <h2 className="font-['Outfit'] font-bold text-lg text-foreground">Ad Preview</h2>
+          {isLiveCampaign && (
+            <span className="px-2.5 py-0.5 rounded-full bg-[#00A882]/15 text-[#00A882] text-[11px] font-['JetBrains_Mono'] font-bold">
+              LIVE &amp; PAID
+            </span>
+          )}
+        </div>
         <div className="flex gap-3">
           <GhostBtn small onClick={onBack}>
-            <Edit2 size={14} /> Back to Edit
+            <Edit2 size={14} /> {isLiveCampaign ? 'Edit Ad Details' : 'Back to Edit'}
           </GhostBtn>
-          <PrimaryBtn
-            small
-            onClick={() => (onProceedToCheckout ? onProceedToCheckout() : onNavigate('checkout'))}
-          >
-            Continue to Payment <ArrowRight size={14} />
-          </PrimaryBtn>
+          {isLiveCampaign ? (
+            <PrimaryBtn small onClick={() => onNavigate('dashboard')}>
+              Done · Back to Dashboard <ArrowRight size={14} />
+            </PrimaryBtn>
+          ) : (
+            <PrimaryBtn
+              small
+              onClick={() => (onProceedToCheckout ? onProceedToCheckout() : onNavigate('checkout'))}
+            >
+              Continue to Payment <ArrowRight size={14} />
+            </PrimaryBtn>
+          )}
         </div>
       </header>
 

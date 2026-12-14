@@ -750,9 +750,9 @@ export default function PixelWorldApp({
     return (
       <div key={screen} className="w-full">
         {screen === 'admin-mod' ? (
-          <AdminModeration onNavigate={nav} />
+          <AdminModeration onNavigate={nav} onLogout={logout} />
         ) : screen === 'admin-canvas' ? (
-          <AdminCanvasScreen onNavigate={nav} />
+          <AdminCanvasScreen onNavigate={nav} onLogout={logout} />
         ) : screen === 'profile' ? (
           <UserProfileScreen
             onNavigate={nav}
@@ -764,7 +764,7 @@ export default function PixelWorldApp({
             }}
           />
         ) : (
-          <AdminDashboard onNavigate={nav} />
+          <AdminDashboard onNavigate={nav} onLogout={logout} />
         )}
       </div>
     )
@@ -851,9 +851,9 @@ export default function PixelWorldApp({
           }}
         />
       )}
-      {screen === 'admin' && <AdminDashboard onNavigate={nav} />}
-      {screen === 'admin-mod' && <AdminModeration onNavigate={nav} />}
-      {screen === 'admin-canvas' && <AdminCanvasScreen onNavigate={nav} />}
+      {screen === 'admin' && <AdminDashboard onNavigate={nav} onLogout={logout} />}
+      {screen === 'admin-mod' && <AdminModeration onNavigate={nav} onLogout={logout} />}
+      {screen === 'admin-canvas' && <AdminCanvasScreen onNavigate={nav} onLogout={logout} />}
       {screen === 'login' && (
         <LoginScreen
           onNavigate={nav}

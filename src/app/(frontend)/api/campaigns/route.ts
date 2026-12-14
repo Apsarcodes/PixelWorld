@@ -154,6 +154,94 @@ export async function GET(request: Request) {
   })
 }
 
+async function storeCreativeMedia(params: {
+  file: File
+  alt: string
+  user: any
+  organizationID: string | number
+  payload: any
+}) {
+  const { file, alt, user, organizationID, payload } = params
+  const fileBuffer = Buffer.from(await file.arrayBuffer())
+  let r2PublicUrl: string | null = null
+
+  try {
+    const { uploadToR2 } = await import('@/lib/storage/r2')
+    r2PublicUrl = await uploadToR2({
+      buffer: fileBuffer,
+      filename: file.name,
+      mimeType: file.type,
+    })
+  } catch (err) {
+    console.warn('[R2 Storage] R2 upload skipped or unconfigured:', err)
+  }
+
+  const dataUri = `data:${file.type};base64,${fileBuffer.toString('base64')}`
+  const finalMediaUrl = r2PublicUrl || dataUri
+
+  const uploadDir =
+    process.env.VERCEL || process.env.NODE_ENV === 'production'
+      ? os.tmpdir()
+      : path.resolve(process.cwd(), 'media')
+
+  try {
+    if (!fs.existsSync(uploadDir)) {
+      fs.mkdirSync(uploadDir, { recursive: true })
+    }
+  } catch {}
+
+  let safeFilename = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+  if (!safeFilename.includes('.')) {
+    const ext =
+      file.type === 'image/jpeg'
+        ? '.jpg'
+        : file.type === 'image/png'
+          ? '.png'
+          : file.type === 'image/webp'
+            ? '.webp'
+            : '.gif'
+    safeFilename = `${safeFilename}${ext}`
+  }
+
+  try {
+    return await payload.create({
+      collection: 'media',
+      overrideAccess: true,
+      user,
+      data: {
+        alt,
+        purpose: 'creative',
+        uploadedBy: user.id,
+        organization: organizationID as any,
+        externalURL: finalMediaUrl,
+      } as any,
+      file: {
+        data: fileBuffer,
+        mimetype: file.type,
+        name: safeFilename,
+        size: file.size,
+      },
+    })
+  } catch (uploadError) {
+    console.warn('[Media Upload Fallback] Local disk upload failed, creating media with externalURL:', uploadError)
+    return await payload.create({
+      collection: 'media',
+      overrideAccess: true,
+      user,
+      data: {
+        alt,
+        purpose: 'creative',
+        uploadedBy: user.id,
+        organization: organizationID as any,
+        externalURL: finalMediaUrl,
+        filename: safeFilename,
+        filesize: file.size,
+        mimeType: file.type,
+      } as any,
+    })
+  }
+}
+
 export async function POST(request: Request) {
   const user = await appAuth.payloadUser(request)
   if (!user)
@@ -276,44 +364,13 @@ export async function POST(request: Request) {
   }
 
   try {
-    let mediaDoc: any = null
-    try {
-      mediaDoc = await payload.create({
-        collection: 'media',
-        overrideAccess: true,
-        user,
-        data: {
-          alt: `${brandName} — ${headline}`,
-          purpose: 'creative',
-          uploadedBy: user.id,
-          organization: organizationID as any,
-          externalURL: finalMediaUrl,
-        } as any,
-        file: {
-          data: fileBuffer,
-          mimetype: file.type,
-          name: safeFilename,
-          size: file.size,
-        },
-      })
-    } catch (uploadError) {
-      console.warn('[Media Upload Fallback] Local disk upload failed, creating media with externalURL:', uploadError)
-      mediaDoc = await payload.create({
-        collection: 'media',
-        overrideAccess: true,
-        user,
-        data: {
-          alt: `${brandName} — ${headline}`,
-          purpose: 'creative',
-          uploadedBy: user.id,
-          organization: organizationID as any,
-          externalURL: finalMediaUrl,
-          filename: safeFilename,
-          filesize: file.size,
-          mimeType: file.type,
-        } as any,
-      })
-    }
+    const mediaDoc = await storeCreativeMedia({
+      file,
+      alt: `${brandName} — ${headline}`,
+      user,
+      organizationID,
+      payload,
+    })
     mediaID = mediaDoc.id
 
     const campaign = await payload.create({
@@ -347,6 +404,148 @@ export async function POST(request: Request) {
     }
     const message = error instanceof Error ? error.message : 'Unable to save the campaign.'
     console.error('[Campaign Save Error]', error)
+    return Response.json({ error: message }, { status: 400 })
+  }
+}
+
+export async function PATCH(request: Request) {
+  const user = await appAuth.payloadUser(request)
+  if (!user) {
+    return Response.json({ error: 'Please sign in before updating a campaign.' }, { status: 401 })
+  }
+
+  const ip = getClientIp(request)
+  const rateLimit = checkRateLimit(`campaigns_patch:${user.id}_${ip}`, {
+    limit: 30,
+    windowMs: 60000,
+  })
+  if (!rateLimit.success) {
+    return Response.json(
+      { error: 'Too many requests. Please wait before updating again.' },
+      { status: 429 },
+    )
+  }
+
+  const form = await request.formData()
+  const rawId = form.get('id')
+  const campaignId = rawId !== null ? String(rawId).trim() : ''
+  if (!campaignId) {
+    return Response.json({ error: 'Campaign id is required.' }, { status: 400 })
+  }
+
+  const payload = await getPayloadClient()
+
+  let existing: Campaign | null = null
+  try {
+    existing = await payload.findByID({
+      collection: 'campaigns',
+      id: campaignId,
+      overrideAccess: false,
+      user,
+      draft: true,
+      depth: 1,
+    })
+  } catch {
+    existing = null
+  }
+
+  if (!existing) {
+    return Response.json(
+      { error: 'Campaign not found or you do not have permission to edit it.' },
+      { status: 404 },
+    )
+  }
+
+  const name = text(form, 'name', 120) || existing.name
+  const brandName = text(form, 'brandName', 120) || existing.brandName
+  const headline = text(form, 'headline', 180) || existing.headline
+  const descriptionRaw = form.get('description')
+  const description =
+    descriptionRaw !== null ? sanitizeString(descriptionRaw, 1000) : existing.description ?? ''
+  const ctaInput = text(form, 'callToAction', 40)
+  const callToAction = CTA_OPTIONS.has(ctaInput) ? ctaInput : existing.callToAction
+  const file = form.get('creative')
+
+  const isLive = existing._status === 'published'
+  const updateData: Record<string, any> = {
+    name,
+    brandName,
+    headline,
+    description,
+    callToAction: callToAction as CallToAction,
+  }
+
+  // Only draft (unpaid) campaigns may modify dimensions or rental dates
+  if (!isLive) {
+    const width = integer(form, 'width')
+    const height = integer(form, 'height')
+    if (width >= 80 && width <= 1200 && height >= 80 && height <= 1200) {
+      updateData.width = width
+      updateData.height = height
+    }
+    const startsAt = text(form, 'startsAt', 30)
+    const endsAt = text(form, 'endsAt', 30)
+    if (startsAt && endsAt) {
+      let starts = new Date(startsAt)
+      let ends = new Date(endsAt)
+      if (!Number.isNaN(starts.getTime()) && !Number.isNaN(ends.getTime()) && ends > starts) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(startsAt.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(endsAt.trim())) {
+          const durationDays = Math.max(1, Math.round((ends.getTime() - starts.getTime()) / 86400000))
+          starts = new Date()
+          ends = new Date(starts.getTime() + durationDays * 24 * 60 * 60 * 1000)
+        }
+        updateData.startsAt = starts.toISOString()
+        updateData.endsAt = ends.toISOString()
+      }
+    }
+  } else {
+    // Preserve live status & active window without requiring repayment
+    updateData._status = 'published'
+  }
+
+  let newMediaID: string | number | null = null
+  try {
+    if (file instanceof File && file.size > 0) {
+      if (!isAllowedImageMimeType(file.type)) {
+        return Response.json(
+          { error: 'Creative must be a JPG, PNG, GIF, or WebP image.' },
+          { status: 400 },
+        )
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        return Response.json({ error: 'Creative must be smaller than 10 MB.' }, { status: 400 })
+      }
+      const organizationID =
+        relationshipID(existing.organization) || (await ensureUserOrganization(user as any, payload))
+      const mediaDoc = await storeCreativeMedia({
+        file,
+        alt: `${brandName} — ${headline}`,
+        user,
+        organizationID: organizationID as string | number,
+        payload,
+      })
+      newMediaID = mediaDoc.id
+      updateData.creative = mediaDoc.id
+    }
+
+    const updated = await payload.update({
+      collection: 'campaigns',
+      id: existing.id,
+      overrideAccess: true,
+      draft: !isLive,
+      depth: 1,
+      data: updateData,
+    })
+
+    return Response.json({ campaign: serializeCampaign(updated) }, { status: 200 })
+  } catch (error) {
+    if (newMediaID !== null) {
+      await payload
+        .delete({ collection: 'media', id: newMediaID, overrideAccess: true, user })
+        .catch(() => undefined)
+    }
+    const message = error instanceof Error ? error.message : 'Unable to update campaign.'
+    console.error('[Campaign Update Error]', error)
     return Response.json({ error: message }, { status: 400 })
   }
 }
