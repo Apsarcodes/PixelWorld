@@ -40,6 +40,7 @@ import {
 import type { Screen, StoredCampaign, AppUser } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { CreativeImage } from '@/components/common/CreativeImage'
+import { formatRemainingTime } from '@/lib/campaigns/timer'
 
 export function DashboardScreen({
   onNavigate,
@@ -59,6 +60,25 @@ export function DashboardScreen({
   onUserUpdated?: (user: AppUser) => void
 }) {
   const [activePage, setActivePage] = useState('overview')
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const tab =
+      new URLSearchParams(window.location.search).get('tab') ||
+      sessionStorage.getItem('pixelworld_user_tab')
+    if (tab) setActivePage(tab)
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    sessionStorage.setItem('pixelworld_user_tab', activePage)
+    try {
+      const url = new URL(window.location.href)
+      if (activePage === 'overview') url.searchParams.delete('tab')
+      else url.searchParams.set('tab', activePage)
+      window.history.replaceState(window.history.state, '', url.pathname + url.search)
+    } catch {}
+  }, [activePage])
   const [campaignSearch, setCampaignSearch] = useState('')
   const [campaignFilter, setCampaignFilter] = useState<'all' | 'published' | 'draft'>('all')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | number | null>(null)
@@ -555,7 +575,14 @@ export function DashboardScreen({
                             <Badge color={c.status === 'published' ? 'teal' : 'purple'}>{c.status}</Badge>
                           </td>
                           <td className="px-6 py-3 text-xs font-['JetBrains_Mono'] text-muted-foreground">
-                            {c.startsAt ? new Date(c.startsAt).toLocaleDateString('en-IN') : 'Now'} → {c.endsAt ? new Date(c.endsAt).toLocaleDateString('en-IN') : '30D'}
+                            <div>
+                              {c.startsAt ? new Date(c.startsAt).toLocaleDateString('en-IN') : 'Now'} → {c.endsAt ? new Date(c.endsAt).toLocaleDateString('en-IN') : '1D'}
+                            </div>
+                            {c.status === 'published' && c.endsAt && (
+                              <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#00A882]">
+                                <Clock size={11} /> {formatRemainingTime(c.endsAt).label}
+                              </div>
+                            )}
                           </td>
                           <td className="px-6 py-3">
                             <div className="flex items-center gap-2">
@@ -645,6 +672,12 @@ export function DashboardScreen({
                           <span>Status:</span>
                           <span className="text-[#00A882] font-bold">{c.status === 'published' ? 'Broadcasting Live' : 'Pending Payment'}</span>
                         </div>
+                        {c.status === 'published' && c.endsAt && (
+                          <div className="flex justify-between text-muted-foreground">
+                            <span>Time Remaining:</span>
+                            <span className="text-[#6C5FE6] font-bold">{formatRemainingTime(c.endsAt).label}</span>
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
                         <button

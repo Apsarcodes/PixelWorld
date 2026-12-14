@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  Ban,
   Bell,
   BookOpen,
   Building2,
@@ -39,15 +40,49 @@ import type { Screen } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { previewAuthorizationHeaders } from '@/lib/session'
 import { ADMIN_EMAILS, isOwnerEmail } from '@/constants/auth'
+import { classifySlotByDimensions } from '@/lib/pricing'
+import { formatRemainingTime } from '@/lib/campaigns/timer'
 
 interface AdminUser {
   id: string | number
   email: string
   firstName: string
   lastName: string
+  phone?: string
+  accountType?: string
   company: string
   role: string
+  status?: string
   createdAt: string
+}
+
+interface AdminUserDetail {
+  user: AdminUser & {
+    onboardingGoal?: string
+    termsAcceptedAt?: string | null
+    totalSpent: number
+  }
+  campaigns: Array<{
+    id: string | number
+    name: string
+    brandName: string
+    status: string
+    width: number
+    height: number
+    startsAt?: string
+    endsAt?: string
+  }>
+  payments: Array<{
+    id: string | number
+    paymentId?: string
+    amount: number
+    status: string
+    provider?: string
+    utr?: string
+    city?: string
+    campaignName?: string
+    createdAt?: string
+  }>
 }
 
 interface AdminCampaign {
@@ -94,6 +129,27 @@ interface AdminAuditLog {
 
 export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
   const [activePage, setActivePage] = useState('overview')
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const tab =
+      new URLSearchParams(window.location.search).get('tab') ||
+      sessionStorage.getItem('pixelworld_admin_tab')
+    if (tab) setActivePage(tab)
+  }, [])
+
+  const selectAdminTab = (tabId: string) => {
+    setActivePage(tabId)
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('pixelworld_admin_tab', tabId)
+      try {
+        const url = new URL(window.location.href)
+        if (tabId === 'overview') url.searchParams.delete('tab')
+        else url.searchParams.set('tab', tabId)
+        window.history.replaceState(window.history.state, '', url.pathname + url.search)
+      } catch {}
+    }
+  }
   const [stats, setStats] = useState<{
     totalUsers: number
     activeAdvertisers: number
@@ -133,6 +189,18 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
   const [verifyingId, setVerifyingId] = useState<string | number | null>(null)
   const [deletingPaymentId, setDeletingPaymentId] = useState<string | number | null>(null)
   const [verifyNotice, setVerifyNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  // User Details, Ban & Delete Management
+  const [selectedUserDetail, setSelectedUserDetail] = useState<AdminUserDetail | null>(null)
+  const [loadingUserId, setLoadingUserId] = useState<string | number | null>(null)
+  const [actingUserId, setActingUserId] = useState<string | number | null>(null)
+  const [userNotice, setUserNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    const tick = setInterval(() => setNowMs(Date.now()), 15000)
+    return () => clearInterval(tick)
+  }, [])
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('')
@@ -264,6 +332,102 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
       setVerifyNotice({ type: 'error', text: err.message || 'Unable to delete payment record' })
     } finally {
       setDeletingPaymentId(null)
+    }
+  }
+
+  const handleViewUserDetails = async (u: AdminUser) => {
+    setLoadingUserId(u.id)
+    setUserNotice(null)
+    try {
+      const res = await fetch(`/api/admin/users?id=${encodeURIComponent(String(u.id))}`, {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: previewAuthorizationHeaders(),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Unable to load user details.')
+      setSelectedUserDetail({
+        user: data.user,
+        campaigns: data.campaigns || [],
+        payments: data.payments || [],
+      })
+    } catch (err: any) {
+      setUserNotice({ type: 'error', text: err.message || 'Unable to inspect user.' })
+    } finally {
+      setLoadingUserId(null)
+    }
+  }
+
+  const handleToggleBanUser = async (u: AdminUser) => {
+    const currentlyBanned = u.status === 'suspended'
+    const action = currentlyBanned ? 'unban' : 'ban'
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        currentlyBanned
+          ? `Reactivate account ${u.email} so they can sign in again?`
+          : `Ban ${u.email}? They will be locked out immediately and active ads will be unpublished.`,
+      )
+    ) {
+      return
+    }
+    setActingUserId(u.id)
+    setUserNotice(null)
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...previewAuthorizationHeaders(),
+        },
+        credentials: 'include',
+        body: JSON.stringify({ userId: u.id, action }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Action failed.')
+      setUserNotice({ type: 'success', text: data.message })
+      if (selectedUserDetail && String(selectedUserDetail.user.id) === String(u.id)) {
+        setSelectedUserDetail({
+          ...selectedUserDetail,
+          user: { ...selectedUserDetail.user, status: data.status },
+        })
+      }
+      fetchStats(true)
+    } catch (err: any) {
+      setUserNotice({ type: 'error', text: err.message || 'Unable to update user status.' })
+    } finally {
+      setActingUserId(null)
+    }
+  }
+
+  const handleDeleteUser = async (u: AdminUser) => {
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Permanently delete user ${u.email} and all their campaigns, invoices, and payments? This cannot be undone.`,
+      )
+    ) {
+      return
+    }
+    setActingUserId(u.id)
+    setUserNotice(null)
+    try {
+      const res = await fetch(`/api/admin/users?id=${encodeURIComponent(String(u.id))}`, {
+        method: 'DELETE',
+        headers: previewAuthorizationHeaders(),
+        credentials: 'include',
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Delete failed.')
+      setUserNotice({ type: 'success', text: data.message })
+      if (selectedUserDetail && String(selectedUserDetail.user.id) === String(u.id)) {
+        setSelectedUserDetail(null)
+      }
+      fetchStats(true)
+    } catch (err: any) {
+      setUserNotice({ type: 'error', text: err.message || 'Unable to delete user.' })
+    } finally {
+      setActingUserId(null)
     }
   }
 
@@ -423,7 +587,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                 if (action) {
                   action()
                 } else {
-                  setActivePage(id)
+                  selectAdminTab(id)
                   setSearchQuery('')
                   setStatusFilter('all')
                 }
@@ -674,6 +838,18 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                     </div>
                   </div>
 
+                  {userNotice && (
+                    <div
+                      className={`rounded-xl px-4 py-3 text-xs font-['Outfit'] font-semibold border ${
+                        userNotice.type === 'success'
+                          ? 'bg-[#00A882]/10 border-[#00A882]/25 text-[#007A5E]'
+                          : 'bg-red-500/10 border-red-500/20 text-red-600'
+                      }`}
+                    >
+                      {userNotice.text}
+                    </div>
+                  )}
+
                   <div className="rounded-2xl border border-black/5 bg-[#FAFBFF] overflow-hidden">
                     <table className="w-full text-left border-collapse">
                       <thead>
@@ -681,20 +857,22 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                           <th className="py-3.5 px-6">User / Email</th>
                           <th className="py-3.5 px-6">Company / Brand</th>
                           <th className="py-3.5 px-6">Role</th>
-                          <th className="py-3.5 px-6">Joined Date</th>
-                          <th className="py-3.5 px-6 text-right">Status</th>
+                          <th className="py-3.5 px-6">Joined</th>
+                          <th className="py-3.5 px-6">Status</th>
+                          <th className="py-3.5 px-6 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-black/5 text-sm font-['Outfit']">
                         {filteredUsers.length === 0 ? (
                           <tr>
-                            <td colSpan={5} className="py-12 text-center text-muted-foreground">
+                            <td colSpan={6} className="py-12 text-center text-muted-foreground">
                               No accounts found matching your query.
                             </td>
                           </tr>
                         ) : (
                           filteredUsers.map((u) => {
                             const isAdminRow = u.role === 'super-admin' || u.role === 'admin' || isOwnerEmail(u.email)
+                            const isBanned = u.status === 'suspended' || u.status === 'deactivated'
                             return (
                             <tr key={u.id} className="hover:bg-black/2 transition-colors">
                               <td className="py-4 px-6">
@@ -730,10 +908,55 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                               <td className="py-4 px-6 text-xs text-muted-foreground font-['JetBrains_Mono']">
                                 {u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-IN') : 'Recent'}
                               </td>
+                              <td className="py-4 px-6">
+                                {isBanned ? (
+                                  <span className="inline-flex items-center gap-1 text-xs text-red-600 font-semibold">
+                                    <Ban size={13} /> Banned
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 text-xs text-[#00A882] font-semibold">
+                                    <CheckCircle2 size={13} /> Active
+                                  </span>
+                                )}
+                              </td>
                               <td className="py-4 px-6 text-right">
-                                <span className="inline-flex items-center gap-1.5 text-xs text-[#00A882] font-semibold">
-                                  <CheckCircle2 size={13} /> Active
-                                </span>
+                                <div className="inline-flex items-center gap-1.5 justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleViewUserDetails(u)}
+                                    disabled={loadingUserId === u.id}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#6C5FE6]/10 hover:bg-[#6C5FE6]/20 text-[#6C5FE6] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                    title="View user details"
+                                  >
+                                    {loadingUserId === u.id ? <Loader2 size={12} className="animate-spin" /> : <Eye size={12} />} View
+                                  </button>
+                                  {!isAdminRow && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleToggleBanUser(u)}
+                                        disabled={actingUserId === u.id}
+                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+                                          isBanned
+                                            ? 'bg-[#00A882]/10 hover:bg-[#00A882]/20 text-[#00A882]'
+                                            : 'bg-amber-500/12 hover:bg-amber-500/20 text-amber-700'
+                                        }`}
+                                        title={isBanned ? 'Unban user' : 'Ban user'}
+                                      >
+                                        <Ban size={12} /> {isBanned ? 'Unban' : 'Ban'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteUser(u)}
+                                        disabled={actingUserId === u.id}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-600 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                        title="Delete user"
+                                      >
+                                        <Trash2 size={12} /> Delete
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                             )
@@ -795,10 +1018,9 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                           </tr>
                         ) : (
                           filteredCampaigns.map((c) => {
-                            const isSmall = c.width === 100 && c.height === 100
-                            const isMed = c.width === 200 && c.height === 200
-                            const isLarge = c.width === 400 && c.height === 200
-                            const sizeLabel = isSmall ? 'Small (Icon)' : isMed ? 'Medium (Square)' : isLarge ? 'Large (Banner)' : `${c.width}×${c.height}`
+                            const sizeCls = classifySlotByDimensions(c.width, c.height)
+                            const sizeLabel = `${sizeCls.label} (${c.width}×${c.height})`
+                            const timer = c.status === 'published' && c.endsAt ? formatRemainingTime(c.endsAt, nowMs) : null
                             return (
                               <tr key={c.id} className="hover:bg-black/2 transition-colors">
                                 <td className="py-4 px-6">
@@ -843,6 +1065,11 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                                   }`}>
                                     {c.status}
                                   </span>
+                                  {timer && (
+                                    <div className="mt-1 flex items-center gap-1 text-[11px] font-['JetBrains_Mono'] text-[#6C5FE6]">
+                                      <Clock size={10} /> {timer.shortLabel}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-4 px-6 text-right font-['JetBrains_Mono'] font-bold text-foreground">
                                   ₹{(c.totalAmount || 0).toLocaleString('en-IN')}
@@ -1383,7 +1610,7 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
                         <div>
                           <div className="font-semibold text-foreground">Payment Engine</div>
                           <div className="text-xs text-muted-foreground font-['JetBrains_Mono']">
-                            YouPI Instant UPI Gateway with dynamic QR code & GST reconciliation
+                            Razorpay Live Payment Gateway (Dynamic UPI QR, Intent, Cards &amp; NetBanking + Webhooks)
                           </div>
                         </div>
                         <span className="text-xs font-bold text-[#00A882] flex items-center gap-1">
@@ -1398,6 +1625,167 @@ export function AdminDashboard({ onNavigate }: { onNavigate: (s: Screen) => void
           )}
         </div>
       </main>
+
+      {/* User Details Modal */}
+      {selectedUserDetail && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-black/10 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5">
+            <div className="flex items-start justify-between border-b border-black/6 pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-['Outfit'] font-black text-xl text-foreground">
+                    {`${selectedUserDetail.user.firstName} ${selectedUserDetail.user.lastName}`.trim() ||
+                      selectedUserDetail.user.email}
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold font-['Outfit'] ${
+                      selectedUserDetail.user.status === 'suspended'
+                        ? 'bg-red-500/12 text-red-600'
+                        : 'bg-[#00A882]/15 text-[#00A882]'
+                    }`}
+                  >
+                    {selectedUserDetail.user.status === 'suspended' ? 'Banned' : 'Active'}
+                  </span>
+                </div>
+                <div className="text-xs font-['JetBrains_Mono'] text-muted-foreground mt-1">
+                  ID #{selectedUserDetail.user.id} · {selectedUserDetail.user.email}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedUserDetail(null)}
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-black/5 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3 text-xs font-['Outfit']">
+              <div className="rounded-xl border border-black/6 bg-[#FAFBFF] p-3.5 space-y-1.5">
+                <div className="text-muted-foreground font-['JetBrains_Mono'] uppercase text-[10px]">
+                  Account Details
+                </div>
+                <div><strong>Phone:</strong> {selectedUserDetail.user.phone || 'Not provided'}</div>
+                <div><strong>Company:</strong> {selectedUserDetail.user.company || 'Direct Advertiser'}</div>
+                <div><strong>Account Type:</strong> {selectedUserDetail.user.accountType || 'advertiser'}</div>
+                <div>
+                  <strong>Joined:</strong>{' '}
+                  {selectedUserDetail.user.createdAt
+                    ? new Date(selectedUserDetail.user.createdAt).toLocaleString('en-IN')
+                    : '—'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-black/6 bg-[#FAFBFF] p-3.5 space-y-1.5">
+                <div className="text-muted-foreground font-['JetBrains_Mono'] uppercase text-[10px]">
+                  Activity Summary
+                </div>
+                <div><strong>Role:</strong> {selectedUserDetail.user.role}</div>
+                <div><strong>Total Campaigns:</strong> {selectedUserDetail.campaigns.length}</div>
+                <div><strong>Payment Records:</strong> {selectedUserDetail.payments.length}</div>
+                <div>
+                  <strong>Total Settled Spend:</strong>{' '}
+                  <span className="font-['JetBrains_Mono'] font-bold text-[#00A882]">
+                    ₹{selectedUserDetail.user.totalSpent.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-['JetBrains_Mono'] uppercase text-muted-foreground mb-2">
+                User Campaigns ({selectedUserDetail.campaigns.length})
+              </div>
+              {selectedUserDetail.campaigns.length === 0 ? (
+                <div className="text-xs text-muted-foreground bg-[#FAFBFF] rounded-xl p-3 border border-black/5">
+                  No campaigns created by this user.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {selectedUserDetail.campaigns.map((camp) => (
+                    <div
+                      key={camp.id}
+                      className="flex items-center justify-between text-xs bg-[#FAFBFF] border border-black/6 rounded-xl px-3.5 py-2"
+                    >
+                      <div>
+                        <span className="font-semibold text-foreground">{camp.name}</span>{' '}
+                        <span className="font-['JetBrains_Mono'] text-muted-foreground">
+                          (#{camp.id} · {camp.width}×{camp.height})
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {camp.status === 'published' && camp.endsAt && (
+                          <span className="font-['JetBrains_Mono'] text-[#6C5FE6]">
+                            {formatRemainingTime(camp.endsAt, nowMs).shortLabel}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-full bg-black/5 font-semibold">
+                          {camp.status}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="text-xs font-['JetBrains_Mono'] uppercase text-muted-foreground mb-2">
+                Payments ({selectedUserDetail.payments.length})
+              </div>
+              {selectedUserDetail.payments.length === 0 ? (
+                <div className="text-xs text-muted-foreground bg-[#FAFBFF] rounded-xl p-3 border border-black/5">
+                  No payments recorded for this user.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {selectedUserDetail.payments.map((pay) => (
+                    <div
+                      key={pay.id}
+                      className="flex items-center justify-between text-xs bg-[#FAFBFF] border border-black/6 rounded-xl px-3.5 py-2 font-['JetBrains_Mono']"
+                    >
+                      <span>
+                        {pay.campaignName} ({pay.city}) · {pay.utr || pay.paymentId}
+                      </span>
+                      <span className="font-bold text-foreground">
+                        ₹{pay.amount.toLocaleString('en-IN')} ({pay.status})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {selectedUserDetail.user.role !== 'super-admin' &&
+              selectedUserDetail.user.role !== 'admin' &&
+              !isOwnerEmail(selectedUserDetail.user.email) && (
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-black/6">
+                  <button
+                    type="button"
+                    disabled={actingUserId === selectedUserDetail.user.id}
+                    onClick={() => void handleToggleBanUser(selectedUserDetail.user)}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-['Outfit'] font-bold cursor-pointer disabled:opacity-50 ${
+                      selectedUserDetail.user.status === 'suspended'
+                        ? 'bg-[#00A882] text-white hover:bg-[#009472]'
+                        : 'bg-amber-500 text-white hover:bg-amber-600'
+                    }`}
+                  >
+                    <Ban size={13} />
+                    {selectedUserDetail.user.status === 'suspended' ? 'Unban User' : 'Ban User'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actingUserId === selectedUserDetail.user.id}
+                    onClick={() => void handleDeleteUser(selectedUserDetail.user)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-['Outfit'] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 size={13} /> Delete User
+                  </button>
+                </div>
+              )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

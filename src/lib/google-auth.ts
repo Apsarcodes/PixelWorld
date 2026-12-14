@@ -123,6 +123,10 @@ export async function upsertGoogleAccount(profile: GoogleUserProfile) {
 
   let userDoc = existing.docs[0]
 
+  if (userDoc && (userDoc as any).status && (userDoc as any).status !== 'active') {
+    throw new Error('This account has been suspended by PixelWord administration.')
+  }
+
   if (!userDoc) {
     // 2. Create new user account with secure random password for OAuth accounts
     const secureRandomPassword = crypto.randomBytes(32).toString('hex') + 'Aa1!'

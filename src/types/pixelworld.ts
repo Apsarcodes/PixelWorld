@@ -6,6 +6,7 @@ export type AppUser = {
   phone?: string | null
   accountType: 'advertiser' | 'business' | 'agency'
   role: 'admin' | 'user'
+  status?: 'active' | 'suspended' | 'deactivated'
   company?: string | null
   onboardingGoal?: string | null
 }
@@ -81,6 +82,8 @@ export interface CanvasTile {
   size?: 'small' | 'medium' | 'large' | 'premium'
   adTitle?: string
   creativeUrl?: string
+  startsAt?: string
+  endsAt?: string
   location?: string
   phone?: string
   website?: string

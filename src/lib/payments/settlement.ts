@@ -122,13 +122,21 @@ export async function finalizeVerifiedPaymentSettlement({
     console.warn('[Payment Settlement] Invoice creation note:', invErr)
   }
 
-  // 3. Publish campaign so it goes live
+  // 3. Publish campaign so it goes live for exact paid duration (1d = 24 hours from settlement)
   if (campaignId) {
     try {
+      const durationDays = Math.max(1, Number(meta.days || meta.durationDays) || 1)
+      const nowMs = Date.now()
+      const startsAtIso = new Date(nowMs).toISOString()
+      const endsAtIso = new Date(nowMs + durationDays * 24 * 60 * 60 * 1000).toISOString()
       await payload.update({
         collection: 'campaigns',
         id: campaignId,
-        data: { _status: 'published' } as any,
+        data: {
+          _status: 'published',
+          startsAt: startsAtIso,
+          endsAt: endsAtIso,
+        } as any,
         overrideAccess: true,
       })
     } catch (campErr) {

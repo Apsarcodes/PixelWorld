@@ -2,6 +2,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { getPayloadClient } from '@/lib/payload'
 import { isOwnerEmail } from '@/constants/auth'
 import { isCampaignExpired, sweepExpiredCampaignsAndSlots } from '@/lib/campaigns/expiry'
+import { classifySlotByDimensions } from '@/lib/pricing'
 import type { CanvasTile } from '@/types/pixelworld'
 
 function normalizeCityKey(raw: string): string {
@@ -270,13 +271,17 @@ export async function GET(request: Request) {
           const creativeUrl = mediaId ? mediaUrlById[String(mediaId)] : undefined
           const realCounts = campId ? campaignStats[String(campId)] : undefined
 
+          const w = doc.width ?? 200
+          const h = doc.height ?? 200
+          const slotPricing = classifySlotByDimensions(w, h)
+
           return {
             id: Number(doc.id) || index + 1,
             campaignId: isRealPublishedAd ? campId : undefined,
             x: doc.x ?? (index % 10) * 260 + 80,
             y: doc.y ?? Math.floor(index / 10) * 220 + 80,
-            w: doc.width ?? 200,
-            h: doc.height ?? 200,
+            w,
+            h,
             type: isRealPublishedAd ? ('ad' as const) : ('available' as const),
             brand: isRealPublishedAd ? campaign.brandName || campaign.name : undefined,
             tagline: isRealPublishedAd ? campaign.description || campaign.callToAction : undefined,
@@ -288,11 +293,13 @@ export async function GET(request: Request) {
             category: doc.category || 'General',
             adTitle: isRealPublishedAd ? campaign.headline || campaign.name : undefined,
             creativeUrl,
+            startsAt: isRealPublishedAd ? campaign.startsAt : undefined,
+            endsAt: isRealPublishedAd ? campaign.endsAt : undefined,
             location: `${cityLabel}, India`,
             phone: doc.phone,
             website: doc.website,
-            price: doc.basePriceDaily || 150,
-            size: doc.sizeCategory || 'medium',
+            price: slotPricing.baseDaily,
+            size: slotPricing.sizeCategory,
           }
         })
       }
@@ -324,6 +331,8 @@ export async function GET(request: Request) {
                 adTitle: campaign.headline || campaign.name,
                 tagline: campaign.description || campaign.callToAction,
                 creativeUrl: mediaId ? mediaUrlById[String(mediaId)] : undefined,
+                startsAt: campaign.startsAt,
+                endsAt: campaign.endsAt,
                 color: '#6C5FE6',
                 textColor: '#fff',
                 emoji: '🚀',

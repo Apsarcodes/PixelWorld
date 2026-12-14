@@ -89,8 +89,11 @@ export async function GET(request: Request) {
       email: u.email,
       firstName: u.firstName || '',
       lastName: u.lastName || '',
+      phone: u.phone || '',
+      accountType: u.accountType || 'advertiser',
       company: isAdminAccount(u) ? 'Platform Administration' : u.company || '',
       role: isOwnerEmail(u.email) ? 'super-admin' : u.role || 'user',
+      status: u.status || 'active',
       createdAt: u.createdAt,
     }))
 

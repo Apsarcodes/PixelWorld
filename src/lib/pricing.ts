@@ -54,6 +54,33 @@ export const SIZE_CONFIGS: Record<SizeCategory, { label: string; dims: string; w
   large: { label: 'Large', dims: '400 × 200 px', width: 400, height: 200, baseDaily: 300, mult: 1.0 },
 }
 
+/**
+ * Canonical pixel-area pricing for ALL cities and ALL canvas blocks:
+ * - Small  (<= 20,000 px², e.g. 80x80, 100x100, 160x80, 80x240) -> ₹50/day
+ * - Medium (<= 58,000 px², e.g. 160x160, 200x200, 240x160, 240x240) -> ₹150/day
+ * - Large  (>  58,000 px², e.g. 320x240, 400x200, 320x320, 480x320) -> ₹300/day
+ */
+export function classifySlotByDimensions(
+  width?: number | null,
+  height?: number | null,
+): {
+  sizeCategory: SizeCategory
+  baseDaily: number
+  label: string
+} {
+  const w = Math.max(1, Number(width) || 200)
+  const h = Math.max(1, Number(height) || 200)
+  const area = w * h
+
+  if (area <= 20000) {
+    return { sizeCategory: 'small', baseDaily: SIZE_CONFIGS.small.baseDaily, label: 'Small' }
+  }
+  if (area <= 58000) {
+    return { sizeCategory: 'medium', baseDaily: SIZE_CONFIGS.medium.baseDaily, label: 'Medium' }
+  }
+  return { sizeCategory: 'large', baseDaily: SIZE_CONFIGS.large.baseDaily, label: 'Large' }
+}
+
 const ADDON_PRICING: Record<string, { name: string; price: number }> = {
   whatsappCta: { name: 'Direct WhatsApp & Call Button', price: 99 },
   verifiedBadge: { name: 'Verified Advertiser Blue Badge', price: 149 },

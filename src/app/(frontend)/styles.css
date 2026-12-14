@@ -1,5 +1,11 @@
 @import 'tailwindcss';
 
+/* Prevent pre-hydration wrong-city / wrong-screen flash on client reload */
+html.pw-syncing #root {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Map legacy utility font classes to self-hosted next/font/google CSS variables */
 @layer utilities {
   [class*="font-['Outfit']"] {

@@ -136,8 +136,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const customScripts = makeSiteSettings.customScripts
 
   return (
-    <html lang={language} className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable}`}>
+    <html
+      lang={language}
+      suppressHydrationWarning
+      className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable}`}
+    >
       <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var h=location.hostname,p=location.pathname,q=new URLSearchParams(location.search),sc=q.get('screen'),ct=q.get('city'),so=localStorage.getItem('pixelworld_signed_out')==='true',ss=!so?localStorage.getItem('pixelworld_active_screen'):null,sct=localStorage.getItem('pixelworld_selected_city');var ns=(p==='/'&&((sc&&sc!=='landing')||(ss&&ss!=='landing'&&ss!=='login'&&ss!=='signup')));var nc=(p==='/canvas'&&((ct&&ct.toLowerCase()!=='mumbai')||(sct&&sct.toLowerCase()!=='mumbai')));if(h.indexOf('admin.')===0||ns||nc){document.documentElement.classList.add('pw-syncing');setTimeout(function(){document.documentElement.classList.remove('pw-syncing');},1800);}}catch(e){}})();`,
+          }}
+        />
         {renderHeadCustomCode(customScripts?.headStart, 'head-start')}
         {renderHeadCustomCode(customScripts?.headEnd, 'head-end')}
         <script

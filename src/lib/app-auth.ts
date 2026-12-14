@@ -236,7 +236,11 @@ export function createAppAuth() {
             user,
             depth: 0,
           })
-          return { ...(hydratedUser || user), collection: 'users' }
+          const resolvedUser = (hydratedUser || user) as any
+          if (resolvedUser.status && resolvedUser.status !== 'active') {
+            return null
+          }
+          return { ...resolvedUser, collection: 'users' }
         } catch {
           // Token invalid or expired
         }

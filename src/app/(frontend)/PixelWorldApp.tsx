@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import type { AppUser, StoredCampaign, Screen } from '@/types/pixelworld'
 import type { SizeCategory } from '@/lib/pricing'
 import { previewAuthorizationHeaders, clearPreviewSession } from '@/lib/session'
@@ -55,24 +55,48 @@ export default function PixelWorldApp({
     currentUserRef.current = currentUser
   }, [currentUser])
 
-  // Geolocation auto-detection on initial mount if no city stored or requested via URL
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const urlCity = new URLSearchParams(window.location.search).get('city')
-      if (urlCity) {
-        handleSelectCity(urlCity)
-        return
-      }
-      if (initialCity) {
-        handleSelectCity(initialCity)
-        return
-      }
-      if (!localStorage.getItem('pixelworld_selected_city')) {
-        detectUserCity().then(handleSelectCity).catch(() => {})
-      }
-    }
-  }, [initialCity])
+  const [selectedCity, setSelectedCity] = useState<string>(() =>
+    initialCity ? initialCity.toLowerCase().trim() : 'mumbai',
+  )
+  const [cityHydrated, setCityHydrated] = useState<boolean>(Boolean(initialCity))
 
+  // Resolve persisted city & screen synchronously before first paint to prevent reload flashes
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const urlCity = params.get('city')?.toLowerCase().trim()
+    const savedCity = localStorage.getItem('pixelworld_selected_city')?.toLowerCase().trim()
+
+    if (initialCity) {
+      const normalized = initialCity.toLowerCase().trim()
+      setSelectedCity(normalized)
+      localStorage.setItem('pixelworld_selected_city', normalized)
+      setCityHydrated(true)
+    } else if (urlCity) {
+      setSelectedCity(urlCity)
+      localStorage.setItem('pixelworld_selected_city', urlCity)
+      setCityHydrated(true)
+    } else if (savedCity) {
+      setSelectedCity(savedCity)
+      if (window.location.pathname === '/canvas') {
+        try {
+          window.history.replaceState(
+            window.history.state,
+            '',
+            `/canvas?city=${encodeURIComponent(savedCity)}`,
+          )
+        } catch {}
+      }
+      setCityHydrated(true)
+    } else {
+      setCityHydrated(true)
+      detectUserCity()
+        .then((detected) => handleSelectCity(detected))
+        .catch(() => {})
+    }
+
+    document.documentElement.classList.remove('pw-syncing')
+  }, [initialCity])
   const defaultHomeForUser = useCallback((u: AppUser | null | undefined): Screen => {
     if (!u) return 'landing'
     return u.role === 'admin' || isOwnerEmail(u.email) ? 'admin' : 'dashboard'
@@ -98,15 +122,6 @@ export default function PixelWorldApp({
     return initialUser ? defaultHomeForUser(initialUser) : 'landing'
   })
 
-  const [selectedCity, setSelectedCity] = useState<string>(() => {
-    if (initialCity) return initialCity.toLowerCase().trim()
-    if (typeof window !== 'undefined') {
-      const urlCity = new URLSearchParams(window.location.search).get('city')
-      if (urlCity) return urlCity.toLowerCase().trim()
-      return localStorage.getItem('pixelworld_selected_city') || 'mumbai'
-    }
-    return 'mumbai'
-  })
   const [presetSize, setPresetSize] = useState<SizeCategory | undefined>(() => {
     if (typeof window !== 'undefined') {
       const s = new URLSearchParams(window.location.search).get('size')
@@ -172,6 +187,15 @@ export default function PixelWorldApp({
     setSelectedCity(normalized)
     if (typeof window !== 'undefined') {
       localStorage.setItem('pixelworld_selected_city', normalized)
+      if (window.location.pathname === '/canvas') {
+        try {
+          window.history.replaceState(
+            window.history.state,
+            '',
+            `/canvas?city=${encodeURIComponent(normalized)}`,
+          )
+        } catch {}
+      }
     }
   }
 
@@ -446,7 +470,7 @@ export default function PixelWorldApp({
         : resolvedScreen === 'landing'
           ? '/'
           : resolvedScreen === 'canvas'
-            ? '/canvas'
+            ? `/canvas?city=${encodeURIComponent(selectedCity || 'mumbai')}`
             : resolvedScreen === 'country'
               ? '/cities'
               : `/?screen=${resolvedScreen}`
@@ -612,6 +636,7 @@ export default function PixelWorldApp({
         <CanvasScreen
           onNavigate={nav}
           selectedCity={selectedCity}
+          cityReady={cityHydrated}
           onSelectCity={handleSelectCity}
           campaigns={campaigns}
           onCampaignSaved={handleCampaignSaved}

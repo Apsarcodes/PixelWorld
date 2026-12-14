@@ -204,10 +204,16 @@ export async function POST(request: Request) {
       { status: 400 },
     )
   }
-  const starts = new Date(startsAt)
-  const ends = new Date(endsAt)
+  let starts = new Date(startsAt)
+  let ends = new Date(endsAt)
   if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime()) || ends <= starts) {
     return Response.json({ error: 'Choose a valid campaign date range.' }, { status: 400 })
+  }
+  // If client passed bare calendar dates (YYYY-MM-DD), preserve full 24h-per-day duration from current time
+  if (/^\d{4}-\d{2}-\d{2}$/.test(startsAt.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(endsAt.trim())) {
+    const durationDays = Math.max(1, Math.round((ends.getTime() - starts.getTime()) / 86400000))
+    starts = new Date()
+    ends = new Date(starts.getTime() + durationDays * 24 * 60 * 60 * 1000)
   }
 
   const payload = await getPayloadClient()

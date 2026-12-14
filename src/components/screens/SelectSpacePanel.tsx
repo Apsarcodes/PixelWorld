@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react'
 import { ArrowRight, Check, Clock, Info, ShieldCheck, Sparkles, X, Zap } from 'lucide-react'
 import type { CanvasTile } from '@/types/pixelworld'
 import { PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
-import { calculateDynamicPrice, type SizeCategory } from '@/lib/pricing'
+import { calculateDynamicPrice, classifySlotByDimensions, type SizeCategory } from '@/lib/pricing'
 import { previewAuthorizationHeaders } from '@/lib/session'
 
 export interface SelectedSpaceConfig {
@@ -38,9 +38,7 @@ export function SelectSpacePanel({
 }) {
   const initialSize: SizeCategory = useMemo(() => {
     if (defaultSize) return defaultSize
-    if (space.size === 'small' || space.w <= 100) return 'small'
-    if (space.size === 'large' || space.w >= 400) return 'large'
-    return 'medium'
+    return classifySlotByDimensions(space.w, space.h).sizeCategory
   }, [space, defaultSize])
 
   const [selectedSize, setSelectedSize] = useState<SizeCategory>(initialSize)
@@ -50,9 +48,7 @@ export function SelectSpacePanel({
       setSelectedSize(defaultSize)
       return
     }
-    if (space.size === 'small' || space.w <= 100) setSelectedSize('small')
-    else if (space.size === 'large' || space.w >= 400) setSelectedSize('large')
-    else setSelectedSize('medium')
+    setSelectedSize(classifySlotByDimensions(space.w, space.h).sizeCategory)
   }, [space, defaultSize])
 
   const [duration, setDuration] = useState<number>(() =>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState, useRef } from 'react'
-import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, Map, MapPin, Maximize2, MessageCircle, Minus, Navigation, Phone, Play, Plus, RotateCcw, Search, Share2, ShoppingBag, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, Clock, ExternalLink, Map, MapPin, Maximize2, MessageCircle, Minus, Navigation, Phone, Play, Plus, RotateCcw, Search, Share2, ShoppingBag, X } from 'lucide-react'
 import type { Screen, CanvasTile, StoredCampaign, AppUser } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { SelectSpacePanel, type SelectedSpaceConfig } from '@/components/screens/SelectSpacePanel'
@@ -9,6 +9,7 @@ import { isOwnerEmail } from '@/constants/auth'
 import { previewAuthorizationHeaders } from '@/lib/session'
 import { CITY_SEO_DATA } from '@/lib/seo'
 import { SIZE_CONFIGS, type SizeCategory } from '@/lib/pricing'
+import { formatRemainingTime } from '@/lib/campaigns/timer'
 
 const INDIAN_CITIES = [
   { slug: 'mumbai', name: 'Mumbai', icon: '🌊', state: 'Maharashtra', tier: 'Tier 1' },
@@ -24,6 +25,7 @@ const INDIAN_CITIES = [
 export function CanvasScreen({
   onNavigate,
   selectedCity = 'mumbai',
+  cityReady = true,
   onSelectCity,
   campaigns: _campaigns,
   onCampaignSaved,
@@ -36,6 +38,7 @@ export function CanvasScreen({
 }: {
   onNavigate: (s: Screen) => void
   selectedCity?: string
+  cityReady?: boolean
   onSelectCity?: (city: string) => void
   campaigns: StoredCampaign[]
   onCampaignSaved: (campaign: StoredCampaign) => void
@@ -66,6 +69,7 @@ export function CanvasScreen({
   const [ctaNotice, setCtaNotice] = useState<string | null>(null)
   const [tiles, setTiles] = useState<CanvasTile[]>([])
   const [isLoadingSlots, setIsLoadingSlots] = useState(false)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   const trackedImpressionKeyRef = useRef<string>('')
@@ -73,6 +77,11 @@ export function CanvasScreen({
   const touchStartPointRef = useRef<{ x: number; y: number } | null>(null)
 
   const viewerIsAdmin = Boolean(user && (user.role === 'admin' || isOwnerEmail(user.email)))
+
+  useEffect(() => {
+    const tick = setInterval(() => setNowMs(Date.now()), selectedAd ? 1000 : 15000)
+    return () => clearInterval(tick)
+  }, [selectedAd])
   const activeCity = selectedCity || 'mumbai'
   const cityMeta = CITY_SEO_DATA.find(
     (c) => c.slug === activeCity.toLowerCase() || c.name.toLowerCase() === activeCity.toLowerCase(),
@@ -168,12 +177,13 @@ export function CanvasScreen({
   )
 
   useEffect(() => {
+    if (!cityReady) return
     void reloadSlots(selectedCity || 'mumbai')
     const interval = setInterval(() => {
       void reloadSlots(selectedCity || 'mumbai')
     }, 30000)
     return () => clearInterval(interval)
-  }, [selectedCity, reloadSlots])
+  }, [cityReady, selectedCity, reloadSlots])
 
   const adTilesByCategory = React.useMemo(() => {
     const counts: Record<string, number> = { All: 0 }
@@ -676,6 +686,12 @@ export function CanvasScreen({
                           alt={tile.brand || tile.adTitle || 'Live Ad'}
                           className="absolute inset-0 w-full h-full object-cover"
                         />
+                        {tile.endsAt && (
+                          <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/65 backdrop-blur-xs text-[9px] font-['JetBrains_Mono'] font-semibold text-white flex items-center gap-1">
+                            <Clock size={9} className="text-[#00D2A4]" />
+                            {formatRemainingTime(tile.endsAt, nowMs).shortLabel}
+                          </div>
+                        )}
                         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2 pt-5">
                           <div className="font-['Outfit'] font-bold text-[11px] leading-tight text-white truncate">
                             {tile.brand}
@@ -735,11 +751,9 @@ export function CanvasScreen({
                         <div className={`font-['JetBrains_Mono'] text-[11px] font-semibold ${matchesPresetSize ? 'text-[#6C5FE6]' : 'text-black/35'}`}>
                           {tile.w}×{tile.h}
                         </div>
-                        {tile.h >= 160 && (
-                          <div className="font-['JetBrains_Mono'] text-[10px] text-black/30">
-                            ₹{tile.price}/day
-                          </div>
-                        )}
+                        <div className="font-['JetBrains_Mono'] text-[10px] text-black/40">
+                          ₹{tile.price}/day
+                        </div>
                       </>
                     )}
                   </div>
@@ -937,10 +951,21 @@ export function CanvasScreen({
               available for a limited time.
             </p>
 
-            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-6">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-4">
               <MapPin size={12} className="text-[#00A882]" />
               <span className="font-['JetBrains_Mono']">{selectedAd.location}</span>
             </div>
+
+            {selectedAd.endsAt && (
+              <div className="mb-5 rounded-xl border border-[#6C5FE6]/20 bg-[#6C5FE6]/6 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1.5 font-['Outfit'] font-semibold text-foreground">
+                  <Clock size={13} className="text-[#6C5FE6]" /> Campaign Timer
+                </span>
+                <span className="font-['JetBrains_Mono'] font-bold text-[#6C5FE6]">
+                  {formatRemainingTime(selectedAd.endsAt, nowMs).label}
+                </span>
+              </div>
+            )}
 
             {/* CTA buttons */}
             {ctaNotice && (

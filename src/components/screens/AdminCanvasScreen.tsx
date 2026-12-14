@@ -14,6 +14,8 @@ import {
 import type { Screen, CanvasTile } from '@/types/pixelworld'
 import { PwLogo, PrimaryBtn, GhostBtn, Badge } from '@/components/common/UIComponents'
 import { previewAuthorizationHeaders } from '@/lib/session'
+import { classifySlotByDimensions } from '@/lib/pricing'
+import { formatRemainingTime } from '@/lib/campaigns/timer'
 
 const CITIES = [
   { slug: 'chennai', name: 'Chennai' },
@@ -28,6 +30,26 @@ const CITIES = [
 
 export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => void }) {
   const [selectedCity, setSelectedCity] = useState('chennai')
+  const [citySynced, setCitySynced] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const urlCity = new URLSearchParams(window.location.search).get('city')?.toLowerCase().trim()
+    const saved = sessionStorage.getItem('pixelworld_admin_canvas_city')?.toLowerCase().trim()
+    const resolved = urlCity || saved || 'chennai'
+    setSelectedCity(resolved)
+    setCitySynced(true)
+  }, [])
+
+  useEffect(() => {
+    if (!citySynced || typeof window === 'undefined') return
+    sessionStorage.setItem('pixelworld_admin_canvas_city', selectedCity)
+    try {
+      const url = new URL(window.location.href)
+      url.searchParams.set('city', selectedCity)
+      window.history.replaceState(window.history.state, '', url.pathname + url.search)
+    } catch {}
+  }, [selectedCity, citySynced])
   const [tiles, setTiles] = useState<CanvasTile[]>([])
   const [selectedTile, setSelectedTile] = useState<CanvasTile | null>(null)
   const [filterStatus, setFilterStatus] = useState('all')
@@ -61,10 +83,11 @@ export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => v
   }
 
   useEffect(() => {
+    if (!citySynced) return
     fetchTiles(false)
     const interval = setInterval(() => fetchTiles(true), 15000)
     return () => clearInterval(interval)
-  }, [selectedCity])
+  }, [selectedCity, citySynced])
 
   const handleAddSpace = async () => {
     setIsSubmitting(true)
@@ -347,20 +370,24 @@ export function AdminCanvasScreen({ onNavigate }: { onNavigate: (s: Screen) => v
                   ['Dimensions', `${selectedTile.w} × ${selectedTile.h} px`],
                   [
                     'Standard Tier',
-                    selectedTile.size === 'small' || selectedTile.w <= 100
-                      ? 'Small (100×100)'
-                      : selectedTile.size === 'large' || selectedTile.w >= 400
-                        ? 'Large (400×200)'
-                        : 'Medium (200×200)',
+                    (() => {
+                      const cls = classifySlotByDimensions(selectedTile.w, selectedTile.h)
+                      return cls.sizeCategory === 'small'
+                        ? 'Small (₹50/day)'
+                        : cls.sizeCategory === 'large'
+                          ? 'Large (₹300/day)'
+                          : 'Medium (₹150/day)'
+                    })(),
                   ],
                   ...(selectedTile.type === 'ad'
                     ? [
                         ['Advertiser', selectedTile.brand ?? '—'],
                         ['Campaign', selectedTile.adTitle ?? '—'],
+                        ['Time Left', formatRemainingTime(selectedTile.endsAt).label],
                         ['Impressions', selectedTile.views ? selectedTile.views.toString() : '0'],
                         ['Interactions', selectedTile.clicks ? selectedTile.clicks.toString() : '0'],
                       ]
-                    : [['Base Price', `₹${selectedTile.price || 150}/day`]]),
+                    : [['Base Price', `₹${classifySlotByDimensions(selectedTile.w, selectedTile.h).baseDaily}/day`]]),
                 ].map(([k, v]) => (
                   <div
                     key={k}
