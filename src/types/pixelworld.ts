@@ -22,7 +22,7 @@ export type StoredCampaign = {
   height: number
   startsAt: string
   endsAt: string
-  status: 'draft' | 'published'
+  status: 'draft' | 'published' | 'expired'
   createdAt?: string
   city?: string
   slotId?: number | string

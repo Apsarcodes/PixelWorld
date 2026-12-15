@@ -35,14 +35,8 @@ export async function sweepExpiredCampaignsAndSlots(payload: Payload): Promise<v
 
     for (const camp of expiredCampaigns.docs as any[]) {
       if (!camp?.id || !camp?.endsAt || !isCampaignExpired(camp)) continue
-      await payload
-        .update({
-          collection: 'campaigns',
-          id: camp.id,
-          data: { _status: 'draft' } as any,
-          overrideAccess: true,
-        })
-        .catch(() => {})
+      // Preserve _status: 'published' so expired paid campaigns never fall back to 'draft'
+      // or re-enter the Moderation Queue; live canvases enforce endsAt > now.
 
       try {
         const occupiedSlots = await payload.find({

@@ -74,14 +74,8 @@ async function runExpirySweep(request: Request) {
 
     if (isExpired) {
       expiredCount += 1
-      await payload
-        .update({
-          collection: 'campaigns',
-          id: camp.id,
-          data: { _status: 'draft' } as any,
-          overrideAccess: true,
-        })
-        .catch(() => {})
+      // Keep _status as 'published' so expired campaigns display as 'expired' and
+      // never re-enter the Moderation Queue as drafts.
 
       try {
         const slots = await payload.find({

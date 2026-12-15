@@ -1021,7 +1021,7 @@ export function AdminDashboard({
                       />
                     </div>
                     <div className="flex items-center gap-2">
-                      {['all', 'published', 'draft'].map((s) => (
+                      {['all', 'published', 'expired', 'draft'].map((s) => (
                         <button
                           key={s}
                           onClick={() => setStatusFilter(s)}

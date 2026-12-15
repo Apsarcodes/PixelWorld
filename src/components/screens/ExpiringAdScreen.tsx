@@ -18,7 +18,7 @@ export function ExpiringAdScreen({
   const expiringCampaign = campaigns.find((c) => {
     if (!c.endsAt) return false
     const diffDays = Math.ceil((new Date(c.endsAt).getTime() - Date.now()) / 86400000)
-    return diffDays > 0 && diffDays <= 7
+    return diffDays <= 7
   })
 
   const [metrics, setMetrics] = useState<{ impressions: number; clicks: number; ctr: number }>({
@@ -112,10 +112,14 @@ export function ExpiringAdScreen({
             </div>
             <div>
               <div className="font-['Outfit'] font-black text-xl text-foreground">
-                Your ad space is expiring soon!
+                {daysLeft <= 0 || expiringCampaign.status === 'expired'
+                  ? 'Your campaign has ended'
+                  : 'Your ad space is expiring soon!'}
               </div>
               <div className="text-sm text-amber-500 font-['Outfit'] font-semibold">
-                Your ad space expires in {daysLeft} {daysLeft === 1 ? 'day' : 'days'}
+                {daysLeft <= 0 || expiringCampaign.status === 'expired'
+                  ? `Expired on ${expiryDateFormatted}`
+                  : `Your ad space expires in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}`}
               </div>
             </div>
           </div>

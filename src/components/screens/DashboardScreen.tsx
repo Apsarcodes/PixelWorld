@@ -86,7 +86,7 @@ export function DashboardScreen({
     } catch {}
   }, [activePage])
   const [campaignSearch, setCampaignSearch] = useState('')
-  const [campaignFilter, setCampaignFilter] = useState<'all' | 'published' | 'draft'>('all')
+  const [campaignFilter, setCampaignFilter] = useState<'all' | 'published' | 'expired' | 'draft'>('all')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | number | null>(null)
   const [deletingId, setDeletingId] = useState<string | number | null>(null)
   const [deleteError, setDeleteError] = useState('')
@@ -241,11 +241,13 @@ export function DashboardScreen({
       (c.name || '').toLowerCase().includes(campaignSearch.toLowerCase()) ||
       (c.brandName || '').toLowerCase().includes(campaignSearch.toLowerCase())
     if (campaignFilter === 'published') return matchesSearch && c.status === 'published'
+    if (campaignFilter === 'expired') return matchesSearch && c.status === 'expired'
     if (campaignFilter === 'draft') return matchesSearch && c.status === 'draft'
     return matchesSearch
   })
 
   const publishedCount = campaigns.filter((c) => c.status === 'published').length
+  const expiredCount = campaigns.filter((c) => c.status === 'expired').length
   const draftCount = campaigns.filter((c) => c.status === 'draft').length
   const totalImpressions = analyticsTotals.impressions
   const totalClicks = analyticsTotals.clicks
@@ -521,9 +523,19 @@ export function DashboardScreen({
                           <div className="text-xs text-muted-foreground font-['Inter'] mt-0.5">{c.brandName} · {c.city || 'Chennai'}</div>
                         </div>
                         <div className="flex items-center justify-between mt-3 pt-2 border-t border-black/4 gap-2">
-                          <Badge color={c.status === 'published' ? 'teal' : 'purple'}>{c.status}</Badge>
+                          <Badge
+                            color={
+                              c.status === 'published'
+                                ? 'teal'
+                                : c.status === 'expired'
+                                  ? 'red'
+                                  : 'purple'
+                            }
+                          >
+                            {c.status}
+                          </Badge>
                           <div className="flex items-center gap-1.5">
-                            {(campInvoice || c.status === 'published') && (
+                            {(campInvoice || c.status === 'published' || c.status === 'expired') && (
                               <>
                                 {campInvoice && (
                                   <button
@@ -592,7 +604,9 @@ export function DashboardScreen({
                                 <Trash2 size={13} />
                               </button>
                             )}
-                            <span className="text-xs text-[#6C5FE6] font-['Outfit'] font-bold">Open →</span>
+                            <span className="text-xs text-[#6C5FE6] font-['Outfit'] font-bold">
+                              {c.status === 'expired' ? 'Renew →' : 'Open →'}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -614,7 +628,7 @@ export function DashboardScreen({
               )}
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
-                  {(['all', 'published', 'draft'] as const).map((filter) => (
+                  {(['all', 'published', 'expired', 'draft'] as const).map((filter) => (
                     <button
                       key={filter}
                       onClick={() => setCampaignFilter(filter)}
@@ -624,7 +638,13 @@ export function DashboardScreen({
                           : 'bg-white border border-black/6 text-muted-foreground hover:text-foreground'
                       }`}
                     >
-                      {filter === 'all' ? `All (${campaigns.length})` : filter === 'published' ? `Live (${publishedCount})` : `Drafts (${draftCount})`}
+                      {filter === 'all'
+                        ? `All (${campaigns.length})`
+                        : filter === 'published'
+                          ? `Live (${publishedCount})`
+                          : filter === 'expired'
+                            ? `Expired (${expiredCount})`
+                            : `Drafts (${draftCount})`}
                     </button>
                   ))}
                 </div>
@@ -679,7 +699,17 @@ export function DashboardScreen({
                             {c.width} × {c.height} px
                           </td>
                           <td className="px-6 py-3">
-                            <Badge color={c.status === 'published' ? 'teal' : 'purple'}>{c.status}</Badge>
+                            <Badge
+                              color={
+                                c.status === 'published'
+                                  ? 'teal'
+                                  : c.status === 'expired'
+                                    ? 'red'
+                                    : 'purple'
+                              }
+                            >
+                              {c.status}
+                            </Badge>
                           </td>
                           <td className="px-6 py-3 text-xs font-['JetBrains_Mono'] text-muted-foreground">
                             <div>
@@ -690,6 +720,11 @@ export function DashboardScreen({
                                 <Clock size={11} /> {formatRemainingTime(c.endsAt).label}
                               </div>
                             )}
+                            {c.status === 'expired' && (
+                              <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-red-500">
+                                <Clock size={11} /> Expired
+                              </div>
+                            )}
                           </td>
                           <td className="px-6 py-3">
                             <div className="flex items-center gap-2 flex-wrap">
@@ -697,9 +732,9 @@ export function DashboardScreen({
                                 onClick={() => onOpenCampaign(c)}
                                 className="px-3 py-1 rounded-lg bg-[#6C5FE6]/10 text-[#6C5FE6] text-xs font-['Outfit'] font-bold hover:bg-[#6C5FE6]/20 cursor-pointer"
                               >
-                                Edit / Preview
+                                {c.status === 'expired' ? 'Renew Ad' : 'Edit / Preview'}
                               </button>
-                              {(campInvoice || c.status === 'published') && (
+                              {(campInvoice || c.status === 'published' || c.status === 'expired') && (
                                 <>
                                   {campInvoice && (
                                     <button
@@ -798,7 +833,17 @@ export function DashboardScreen({
                     <div key={c.id} className="rounded-2xl border border-black/6 bg-white p-5 shadow-xs space-y-4">
                       <div className="flex items-center justify-between">
                         <span className="font-['Outfit'] font-bold text-sm text-foreground">{c.city || 'Chennai'} Canvas</span>
-                        <Badge color={c.status === 'published' ? 'teal' : 'purple'}>{c.status}</Badge>
+                        <Badge
+                          color={
+                            c.status === 'published'
+                              ? 'teal'
+                              : c.status === 'expired'
+                                ? 'red'
+                                : 'purple'
+                          }
+                        >
+                          {c.status}
+                        </Badge>
                       </div>
                       <div className="aspect-video bg-[#EDF0F8] rounded-xl overflow-hidden relative">
                         <CreativeImage campaign={c} sizes="320px" />
@@ -810,7 +855,21 @@ export function DashboardScreen({
                         </div>
                         <div className="flex justify-between text-muted-foreground">
                           <span>Status:</span>
-                          <span className="text-[#00A882] font-bold">{c.status === 'published' ? 'Broadcasting Live' : 'Pending Payment'}</span>
+                          <span
+                            className={`font-bold ${
+                              c.status === 'published'
+                                ? 'text-[#00A882]'
+                                : c.status === 'expired'
+                                  ? 'text-red-500'
+                                  : 'text-amber-500'
+                            }`}
+                          >
+                            {c.status === 'published'
+                              ? 'Broadcasting Live'
+                              : c.status === 'expired'
+                                ? 'Campaign Ended'
+                                : 'Pending Payment'}
+                          </span>
                         </div>
                         {c.status === 'published' && c.endsAt && (
                           <div className="flex justify-between text-muted-foreground">
@@ -821,10 +880,10 @@ export function DashboardScreen({
                       </div>
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => onNavigate('canvas')}
+                          onClick={() => (c.status === 'expired' ? onOpenCampaign(c) : onNavigate('canvas'))}
                           className="flex-1 py-2 rounded-xl border border-black/8 hover:bg-black/3 text-xs font-['Outfit'] font-bold text-foreground transition-all cursor-pointer"
                         >
-                          View Slot →
+                          {c.status === 'expired' ? 'Renew Slot →' : 'View Slot →'}
                         </button>
                         {confirmDeleteId === c.id ? (
                           <button

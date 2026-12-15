@@ -7,6 +7,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limiter'
 import { isAllowedImageMimeType, sanitizeString } from '@/lib/security'
 import { ensureUserOrganization } from '@/lib/organization'
 import { sendCampaignDeletedEmail } from '@/lib/email/resend'
+import { isCampaignExpired } from '@/lib/campaigns/expiry'
 import type { Campaign } from '@/payload-types'
 
 const CTA_VALUES = [
@@ -42,6 +43,9 @@ const serializeCampaign = (
 ) => {
   const creative =
     campaign.creative && typeof campaign.creative === 'object' ? campaign.creative : null
+  const paidAmount = extras?.totalAmount ?? 0
+  const expired =
+    (campaign._status === 'published' || paidAmount > 0) && isCampaignExpired(campaign)
 
   return {
     id: campaign.id,
@@ -54,7 +58,7 @@ const serializeCampaign = (
     height: campaign.height,
     startsAt: campaign.startsAt,
     endsAt: campaign.endsAt,
-    status: campaign._status,
+    status: expired ? 'expired' : campaign._status,
     ...(extras?.city ? { city: extras.city } : {}),
     ...(extras?.slotId ? { slotId: extras.slotId } : {}),
     ...(extras?.totalAmount !== undefined ? { totalAmount: extras.totalAmount } : {}),
@@ -466,7 +470,7 @@ export async function PATCH(request: Request) {
   const callToAction = CTA_OPTIONS.has(ctaInput) ? ctaInput : existing.callToAction
   const file = form.get('creative')
 
-  const isLive = existing._status === 'published'
+  const isLive = existing._status === 'published' && !isCampaignExpired(existing)
   const updateData: Record<string, any> = {
     name,
     brandName,

@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     }
 
     const payload = await getPayloadClient()
-    const [publishedRes, directDrafts, versionDrafts] = await Promise.all([
+    const [publishedRes, directDrafts, versionDrafts, settledPaymentsRes] = await Promise.all([
       payload.find({
         collection: 'campaigns',
         draft: false,
@@ -60,24 +60,52 @@ export async function GET(request: Request) {
         sort: '-updatedAt',
         overrideAccess: true,
       }),
+      payload.find({
+        collection: 'payments',
+        where: {
+          status: { in: ['success', 'completed'] },
+        },
+        limit: 500,
+        depth: 0,
+        overrideAccess: true,
+      }),
     ])
 
-    // Never show already-published (live) campaigns in the Moderation Queue
+    // Never show already-published campaigns (live or expired) in the Moderation Queue
     const livePublishedIds = new Set(
       (publishedRes.docs as any[])
-        .filter((c) => c?.id !== null && c?.id !== undefined && !isCampaignExpired(c))
+        .filter((c) => c?.id !== null && c?.id !== undefined)
         .map((c) => String(c.id)),
     )
+    const settledCampaignIds = new Set<string>()
+    for (const p of settledPaymentsRes.docs as any[]) {
+      if ((Number(p?.amount) || 0) <= 0) continue
+      const cid =
+        typeof p?.campaign === 'object' && p?.campaign !== null ? p.campaign.id : p?.campaign
+      if (cid !== null && cid !== undefined) settledCampaignIds.add(String(cid))
+    }
+
+    const shouldSkipQueue = (c: any) => {
+      if (c?.id === null || c?.id === undefined) return true
+      const id = String(c.id)
+      if (livePublishedIds.has(id)) return true
+      // Never put already-expired campaigns (especially paid ones) back into moderation
+      if (isCampaignExpired(c)) return true
+      if (settledCampaignIds.has(id) && c?.endsAt && new Date(c.endsAt).getTime() <= Date.now()) {
+        return true
+      }
+      return false
+    }
 
     // Deduplicate by valid non-null parent campaign ID
     const byId = new Map<string, any>()
     for (const c of directDrafts.docs as any[]) {
-      if (c?.id !== null && c?.id !== undefined && !livePublishedIds.has(String(c.id))) {
+      if (!shouldSkipQueue(c)) {
         byId.set(String(c.id), c)
       }
     }
     for (const c of versionDrafts.docs as any[]) {
-      if (c?.id !== null && c?.id !== undefined && !livePublishedIds.has(String(c.id))) {
+      if (!shouldSkipQueue(c)) {
         const existing = byId.get(String(c.id))
         byId.set(String(c.id), {
           ...existing,

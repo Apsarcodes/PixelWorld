@@ -189,7 +189,7 @@ export async function GET(request: Request) {
       const cid = String(c.id)
       const payInfo = paymentByCampaignId[cid]
       const settledAmount = payInfo?.settledAmount || 0
-      const expired = c._status === 'published' && isCampaignExpired(c)
+      const expired = isCampaignExpired(c) && (c._status === 'published' || settledAmount > 0)
       return {
         id: c.id,
         name: c.name || `Campaign #${c.id}`,
@@ -251,7 +251,12 @@ export async function GET(request: Request) {
       return settled > 0
     })
     const activeCampaigns = publishedCampaignDocs.length
-    const pendingReviews = validCampaignDocs.filter((c: any) => c._status !== 'published').length
+    const pendingReviews = validCampaignDocs.filter((c: any) => {
+      if (c._status === 'published') return false
+      const settledAmount = paymentByCampaignId[String(c.id)]?.settledAmount || 0
+      if (isCampaignExpired(c) && (settledAmount > 0 || Boolean(c.endsAt))) return false
+      return true
+    }).length
     const publishedIdSet = new Set(publishedCampaignDocs.map((c: any) => String(c.id)))
 
     // Real expiring campaigns within 7 days
